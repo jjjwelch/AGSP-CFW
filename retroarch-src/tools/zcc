@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /home/claude/zig/ziglang/zig cc -target arm-linux-gnueabihf.2.29 -mcpu=cortex_a7 -isystem /home/claude/hdr -Wno-date-time -L/home/claude/libs "$@"

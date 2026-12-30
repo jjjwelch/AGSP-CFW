@@ -1,0 +1,4 @@
+export PKG_CONF_PATH=/usr/bin/pkg-config PKG_CONFIG_LIBDIR=/home/claude/pc PKG_CONFIG_PATH=/home/claude/pc
+export CC=/home/claude/bin/zcc CXX=/home/claude/bin/zcxx AR=/home/claude/bin/zar OS=Linux
+export CFLAGS="${OPT:--O2} -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS" CXXFLAGS="${OPT:--O2} -DEGL_NO_X11"
+./configure --host= --disable-x11 --disable-wayland --enable-kms --enable-egl --enable-opengles --disable-opengl_core --disable-vulkan --disable-ffmpeg --disable-sdl --disable-sdl2 --disable-pulse --disable-jack --disable-oss --disable-qt --disable-rgui --disable-materialui --disable-ozone --enable-xmb --enable-neon --enable-floathard --enable-udev --enable-alsa --enable-freetype --enable-builtinzlib --disable-discord --disable-microphone --disable-caca --disable-v4l2 --disable-libusb --disable-systemd --disable-cdrom --disable-crtswitchres --disable-runahead --disable-video_filter --disable-accessibility --disable-vulkan_display "$@"

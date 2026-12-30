@@ -1,0 +1,2474 @@
+From 4f91bafde37f660bfe8552c41772e8ffe39c0015 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 22:38:21 -0500
+Subject: [PATCH] Recovered text, labels and message IDs
+
+---
+ Makefile.common     |   1 -
+ intl/msg_hash_lbl.h | 134 ++++++++
+ intl/msg_hash_us.h  | 762 +++++++++++++++++++++++++++++---------------
+ msg_hash.h          |  35 ++
+ 4 files changed, 677 insertions(+), 255 deletions(-)
+
+diff --git a/Makefile.common b/Makefile.common
+index 57dabf5..cbcc424 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -986,7 +986,6 @@ endif
+ 
+ ifeq ($(HAVE_NEON),1)
+    OBJ += $(LIBRETRO_COMM_DIR)/audio/resampler/drivers/sinc_resampler_neon.o \
+-          memory/neon/memcpy-neon.o
+ 
+    DEFINES   += -DHAVE_NEON
+    ASFLAGS   += $(NEON_ASFLAGS)
+diff --git a/intl/msg_hash_lbl.h b/intl/msg_hash_lbl.h
+index d27a77d..587d8da 100644
+--- a/intl/msg_hash_lbl.h
++++ b/intl/msg_hash_lbl.h
+@@ -6720,3 +6720,137 @@ MSG_HASH(
+    "game_ai_show_debug"
+    )
+ #endif
++
++/* ---- Atari GameStation Pro ---- */
++MSG_HASH(
++   MENU_ENUM_LABEL_LIGHT_MODE,
++   "light_mode"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_GPU_BOOST,
++   "gpu_boost"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_BT_PAIR,
++   "bt_pair"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_BT_FORGET,
++   "bt_forget"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_BT_OFF,
++   "bt_off"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_SETTINGS,
++   "netcfg_settings"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DATETIME_SETTINGS,
++   "datetime_settings"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_STATUS,
++   "netcfg_status"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_CONNTYPE,
++   "netcfg_conntype"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_MODE,
++   "netcfg_mode"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_IP,
++   "netcfg_ip"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_MASK,
++   "netcfg_mask"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_GW,
++   "netcfg_gw"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_DNS,
++   "netcfg_dns"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_FTP,
++   "netcfg_ftp"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_NETCFG_APPLY,
++   "netcfg_apply"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_YEAR,
++   "dt_year"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_MONTH,
++   "dt_month"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_DAY,
++   "dt_day"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_HOUR,
++   "dt_hour"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_MINUTE,
++   "dt_minute"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_AMPM,
++   "dt_ampm"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_CLOCKFMT,
++   "dt_clockfmt"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_TZ,
++   "dt_tz"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_AUTOSYNC,
++   "dt_autosync"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DT_SYNCNOW,
++   "dt_syncnow"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_OD_COMMANDER,
++   "od_commander"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON,
++   "playlist_manager_icon"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DELETE_SCREENSHOT,
++   "delete_screenshot"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VIEW_SCREENSHOT,
++   "view_screenshot"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON,
++   "deferred_dropdown_box_list_playlist_icon"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DEFERRED_NETCFG_SETTINGS_LIST,
++   "deferred_netcfg_settings_list"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_DEFERRED_DATETIME_SETTINGS_LIST,
++   "deferred_datetime_settings_list"
++   )
+diff --git a/intl/msg_hash_us.h b/intl/msg_hash_us.h
+index d63ccc8..da79b52 100644
+--- a/intl/msg_hash_us.h
++++ b/intl/msg_hash_us.h
+@@ -26,7 +26,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_IMAGES_TAB,
+-   "Images"
++   "Screenshots"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MUSIC_TAB,
+@@ -50,7 +50,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_ADD_TAB,
+-   "Import Content"
++   "Import Game"
+    )
+ 
+ /* Main Menu */
+@@ -85,15 +85,15 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_LOAD_CONTENT_LIST,
+-   "Load Content"
++   "Load Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_LOAD_CONTENT_LIST,
+-   "Select which content to start."
++   "Select which game to start."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_LOAD_CONTENT_LIST,
+-   "Browse for content. To load content, you need a 'Core' to use, and a content file.\nTo control where the menu starts to browse for content, set 'File Browser Directory'. If not set, it will start in root.\nThe browser will filter out extensions for the last core set in 'Load Core', and use that core when content is loaded."
++   "Browse for game. To load game, you need a 'Core' to use, and a game file.\nTo control where the menu starts to browse for game, set 'File Browser Directory'. If not set, it will start in root.\nThe browser will filter out extensions for the last core set in 'Load Core', and use that core when game is loaded."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_LOAD_DISC,
+@@ -123,19 +123,19 @@ MSG_HASH(
+ #endif
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLISTS_TAB,
+-   "Playlists"
++   "Manage Playlists"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLISTS_TAB,
+-   "Scanned content matching the database will appear here."
++   "Scanned game matching the database will appear here."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_ADD_CONTENT_LIST,
+-   "Import Content"
++   "Import Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_ADD_CONTENT_LIST,
+-   "Create and update playlists by scanning content."
++   "Create and update playlists by scanning game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SHOW_WIMP,
+@@ -159,7 +159,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_ONLINE_UPDATER,
+-   "Download add-ons, components, and content for RetroArch."
++   "Download add-ons, components, and game for RetroArch."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NETPLAY,
+@@ -288,7 +288,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_GOTO_FAVORITES,
+-   "Content added to 'Favorites' will appear here."
++   "Game added to 'Favorites' will appear here."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_GOTO_MUSIC,
+@@ -320,7 +320,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_GOTO_EXPLORE,
+-   "Browse all content matching the database via a categorized search interface."
++   "Browse all game matching the database via a categorized search interface."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_GOTO_CONTENTLESS_CORES,
+@@ -328,7 +328,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_GOTO_CONTENTLESS_CORES,
+-   "Installed cores which can operate without loading content will appear here."
++   "Installed cores which can operate without loading game will appear here."
+    )
+ 
+ /* Main Menu > Online Updater */
+@@ -371,11 +371,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DOWNLOAD_CORE_CONTENT,
+-   "Content Downloader"
++   "Game Downloader"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_DOWNLOAD_CORE_CONTENT,
+-   "Download free content for the selected core."
++   "Download free game for the selected core."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DOWNLOAD_CORE_SYSTEM_FILES,
+@@ -549,7 +549,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_INFO_FIRMWARE_IN_CONTENT_DIRECTORY,
+-   "- Note: 'System Files are in Content Directory' is currently enabled."
++   "- Note: 'System Files are in Game Directory' is currently enabled."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_INFO_FIRMWARE_PATH,
+@@ -577,7 +577,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CORE_LOCK,
+-   "Prevent modification of the currently installed core. May be used to avoid unwanted updates when content requires a specific core version (e.g. Arcade ROM sets) or the core's own save state format changes."
++   "Prevent modification of the currently installed core. May be used to avoid unwanted updates when game requires a specific core version (e.g. Arcade ROM sets) or the core's own save state format changes."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_SET_STANDALONE_EXEMPT,
+@@ -1554,7 +1554,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_RETRO_ACHIEVEMENTS_SETTINGS,
+-   "Achievements"
++   "Retro Achievements"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_RETRO_ACHIEVEMENTS_SETTINGS,
+@@ -1562,11 +1562,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NETWORK_SETTINGS,
+-   "Network"
++   "Netplay Settings"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_NETWORK_SETTINGS,
+-   "Change server and network settings."
++   "Change netplay and remote control settings."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_SETTINGS,
+@@ -2068,7 +2068,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_VIDEO_BLACK_FRAME_INSERTION,
+-   "Inserts black frame(s) inbetween frames for enhanced motion clarity. Only use option designated for your current display refresh rate. Not for use at refresh rates that are non-multiples of 60Hz such as 144Hz, 165Hz, etc. Do not combine with Swap Interval > 1, sub-frames, Frame Delay, or Sync to Exact Content Framerate. Leaving system VRR on is ok, just not that setting. If you notice -any- temporary image retention, you should disable at 120hz, and for higher hz adjust the dark frames setting below."
++   "Inserts black frame(s) inbetween frames for enhanced motion clarity. Only use option designated for your current display refresh rate. Not for use at refresh rates that are non-multiples of 60Hz such as 144Hz, 165Hz, etc. Do not combine with Swap Interval > 1, sub-frames, Frame Delay, or Sync to Exact Game Framerate. Leaving system VRR on is ok, just not that setting. If you notice -any- temporary image retention, you should disable at 120hz, and for higher hz adjust the dark frames setting below."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_BFI_DARK_FRAMES,
+@@ -2092,7 +2092,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_VIDEO_SHADER_SUBFRAMES,
+-   "Inserts extra shader frame(s) inbetween frames for any possible shader effects that are designed to run faster than content rate. Only use option designated for your current display refresh rate. Not for use at refresh rates that are non-multiples of 60Hz such as 144Hz, 165Hz, etc. Do not combine with Swap Interval > 1, BFI, Frame Delay, or Sync to Exact Content Framerate. Leaving system VRR on is ok, just not that setting."
++   "Inserts extra shader frame(s) inbetween frames for any possible shader effects that are designed to run faster than game rate. Only use option designated for your current display refresh rate. Not for use at refresh rates that are non-multiples of 60Hz such as 144Hz, 165Hz, etc. Do not combine with Swap Interval > 1, BFI, Frame Delay, or Sync to Exact Game Framerate. Leaving system VRR on is ok, just not that setting."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_GPU_SCREENSHOT,
+@@ -2251,7 +2251,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CRT_SWITCH_HIRES_MENU,
+-   "Switch to high resolution modeline for use with high-resolution menus when no content is loaded."
++   "Switch to high resolution modeline for use with high-resolution menus when no game is loaded."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CRT_SWITCH_RESOLUTION_USE_CUSTOM_REFRESH_RATE,
+@@ -2360,7 +2360,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_AUTOSWITCH_REFRESH_RATE,
+-   "Switch screen refresh rate automatically based on current content."
++   "Switch screen refresh rate automatically based on current game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_AUTOSWITCH_REFRESH_RATE_EXCLUSIVE_FULLSCREEN,
+@@ -2492,7 +2492,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_WINDOW_SAVE_POSITION,
+-   "Show all content in a fixed size window of dimensions specified by 'Window Width' and 'Window Height', and save current window size and position upon closing RetroArch. When disabled, window size will be set dynamically based on 'Windowed Scale'."
++   "Show all game in a fixed size window of dimensions specified by 'Window Width' and 'Window Height', and save current window size and position upon closing RetroArch. When disabled, window size will be set dynamically based on 'Windowed Scale'."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_WINDOW_CUSTOM_SIZE_ENABLE,
+@@ -2500,7 +2500,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_WINDOW_CUSTOM_SIZE_ENABLE,
+-   "Show all content in a fixed size window of dimensions specified by 'Window Width' and 'Window Height'. When disabled, window size will be set dynamically based on 'Windowed Scale'."
++   "Show all game in a fixed size window of dimensions specified by 'Window Width' and 'Window Height'. When disabled, window size will be set dynamically based on 'Windowed Scale'."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_WINDOW_WIDTH,
+@@ -2653,11 +2653,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_VIEWPORT_BIAS_X,
+-   "Horizontal position of content when viewport is wider than content width. 0.0 is far left, 0.5 is center, 1.0 is far right."
++   "Horizontal position of game when viewport is wider than game width. 0.0 is far left, 0.5 is center, 1.0 is far right."
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_VIEWPORT_BIAS_Y,
+-   "Vertical position of content when viewport is taller than content height. 0.0 is top, 0.5 is center, 1.0 is bottom."
++   "Vertical position of game when viewport is taller than game height. 0.0 is top, 0.5 is center, 1.0 is bottom."
+    )
+ #if defined(RARCH_MOBILE)
+ MSG_HASH(
+@@ -2769,7 +2769,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_SWAP_INTERVAL,
+-   "Use a custom swap interval for VSync. Effectively reduces monitor refresh rate by the specified factor. 'Auto' sets factor based on core-reported frame rate, providing improved frame pacing when running e.g. 30 fps content on a 60 Hz display or 60 fps content on a 120 Hz display."
++   "Use a custom swap interval for VSync. Effectively reduces monitor refresh rate by the specified factor. 'Auto' sets factor based on core-reported frame rate, providing improved frame pacing when running e.g. 30 fps game on a 60 Hz display or 60 fps game on a 120 Hz display."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_SWAP_INTERVAL_AUTO,
+@@ -2837,7 +2837,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VRR_RUNLOOP_ENABLE,
+-   "Sync to Exact Content Framerate (G-Sync, FreeSync)"
++   "Sync to Exact Game Framerate (G-Sync, FreeSync)"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VRR_RUNLOOP_ENABLE,
+@@ -2845,7 +2845,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_VRR_RUNLOOP_ENABLE,
+-   "Sync to Exact Content Framerate. This option is the equivalent of forcing x1 speed while still allowing fast forward. No deviation from the core requested refresh rate, no sound Dynamic Rate Control."
++   "Sync to Exact Game Framerate. This option is the equivalent of forcing x1 speed while still allowing fast forward. No deviation from the core requested refresh rate, no sound Dynamic Rate Control."
+    )
+ 
+ /* Settings > Audio */
+@@ -2918,11 +2918,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_AUDIO_MIXER_MUTE,
+-   "Mixer Mute"
++   "Mute Menu Sounds"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_AUDIO_MIXER_MUTE,
+-   "Mute mixer audio."
++   "Mute the menu sounds."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_AUDIO_RESPECT_SILENT_MODE,
+@@ -2970,11 +2970,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_AUDIO_MIXER_VOLUME,
+-   "Mixer Volume Gain (dB)"
++   "Menu Sound Volume Gain"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_AUDIO_MIXER_VOLUME,
+-   "Global audio mixer volume (in dB). 0 dB is normal volume, and no gain is applied."
++   "Volume of the menu sounds (in dB). 0 dB is normal volume, and no gain is applied."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_AUDIO_DSP_PLUGIN,
+@@ -3312,15 +3312,15 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SOUND_OK,
+-   "Enable 'OK' Sound"
++   "Enable 'Enter' Sound"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SOUND_CANCEL,
+-   "Enable 'Cancel' Sound"
++   "Enable 'Back' Sound"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SOUND_NOTICE,
+-   "Enable 'Notice' Sound"
++   "Enable 'Run' Sound"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SOUND_BGM,
+@@ -3423,7 +3423,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_AUTO_GAME_FOCUS,
+-   "Always enable 'Game Focus' mode when launching and resuming content. When set to 'Detect', option will be enabled if current core implements frontend keyboard callback functionality."
++   "Always enable 'Game Focus' mode when launching and resuming game. When set to 'Detect', option will be enabled if current core implements frontend keyboard callback functionality."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_AUTO_GAME_FOCUS_OFF,
+@@ -3439,11 +3439,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PAUSE_ON_DISCONNECT,
+-   "Pause Content When Controller Disconnects"
++   "Pause Game If Controller Disconnects"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PAUSE_ON_DISCONNECT,
+-   "Pause content when any controller is disconnected. Resume with Start."
++   "Pause game when any controller is disconnected. Resume with Start."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_BUTTON_AXIS_THRESHOLD,
+@@ -3853,7 +3853,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_MENU_TOGGLE,
+-   "Switches the current display between menu and content."
++   "Switches the current display between menu and game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_QUIT_GAMEPAD_COMBO,
+@@ -3873,19 +3873,19 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_CLOSE_CONTENT_KEY,
+-   "Close Content"
++   "Close Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_CLOSE_CONTENT_KEY,
+-   "Closes the current content."
++   "Closes the current game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_RESET,
+-   "Reset Content"
++   "Reset Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_RESET,
+-   "Restarts the current content from the beginning."
++   "Restarts the current game from the beginning."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_FAST_FORWARD_KEY,
+@@ -3897,11 +3897,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_FAST_FORWARD_HOLD_KEY,
+-   "Fast-Forward (Hold)"
++   "Fast-Forward"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_FAST_FORWARD_HOLD_KEY,
+-   "Enables fast-forward when held. Content runs at normal speed when key is released."
++   "Enables fast-forward when held. Game runs at normal speed when key is released."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_SLOWMOTION_KEY,
+@@ -3917,7 +3917,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_SLOWMOTION_HOLD_KEY,
+-   "Enables slow-motion when held. Content runs at normal speed when key is released."
++   "Enables slow-motion when held. Game runs at normal speed when key is released."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_REWIND,
+@@ -3925,7 +3925,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_REWIND_HOTKEY,
+-   "Rewinds current content while key is held. 'Rewind Support' must be enabled."
++   "Rewinds current game while key is held. 'Rewind Support' must be enabled."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_PAUSE_TOGGLE,
+@@ -3933,7 +3933,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_PAUSE_TOGGLE,
+-   "Switches content between paused and non-paused states."
++   "Switches game between paused and non-paused states."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_FRAMEADVANCE,
+@@ -3941,7 +3941,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_FRAMEADVANCE,
+-   "Advances content by one frame when paused."
++   "Advances game by one frame when paused."
+    )
+ 
+ MSG_HASH(
+@@ -4091,7 +4091,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_SCREENSHOT,
+-   "Captures an image of the current content."
++   "Captures an image of the current game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_RECORDING_TOGGLE,
+@@ -4195,7 +4195,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_GAME_FOCUS_TOGGLE,
+-   "Switches 'Game Focus' mode on/off. When content has focus, hotkeys are disabled (full keyboard input is passed to the running core) and mouse is grabbed."
++   "Switches 'Game Focus' mode on/off. When game has focus, hotkeys are disabled (full keyboard input is passed to the running core) and mouse is grabbed."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_FULLSCREEN_TOGGLE_KEY,
+@@ -4216,11 +4216,11 @@ MSG_HASH(
+ 
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_VRR_RUNLOOP_TOGGLE,
+-   "Sync to Exact Content Framerate (Toggle)"
++   "Sync to Exact Game Framerate (Toggle)"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_VRR_RUNLOOP_TOGGLE,
+-   "Toggles sync to exact content framerate on/off."
++   "Toggles sync to exact game framerate on/off."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INPUT_META_RUNAHEAD_TOGGLE,
+@@ -4277,7 +4277,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INPUT_META_AI_SERVICE,
+-   "Captures an image of current content to translate and/or read aloud any on-screen text. 'AI Service' must be enabled and configured."
++   "Captures an image of current game to translate and/or read aloud any on-screen text. 'AI Service' must be enabled and configured."
+    )
+ 
+ MSG_HASH(
+@@ -4665,7 +4665,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CHECK_FOR_MISSING_FIRMWARE,
+-   "Check if all the required firmware is present before attempting to load content."
++   "Check if all the required firmware is present before attempting to load game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_CHECK_FOR_MISSING_FIRMWARE,
+@@ -4786,11 +4786,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_SAVE_ON_EXIT,
+-   "Save changes to any active input remap file when closing content or quitting RetroArch."
++   "Save changes to any active input remap file when closing game or quitting RetroArch."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_GAME_SPECIFIC_OPTIONS,
+-   "Load Content-Specific Core Options Automatically"
++   "Load Game-Specific Core Options Automatically"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_GAME_SPECIFIC_OPTIONS,
+@@ -4818,7 +4818,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INITIAL_DISK_CHANGE_ENABLE,
+-   "Change to last used disc when starting multi-disc content."
++   "Change to last used disc when starting multi-disc game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_AUTO_SHADERS_ENABLE,
+@@ -4853,19 +4853,19 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SORT_SAVEFILES_BY_CONTENT_ENABLE,
+-   "Sort Saves into Folders by Content Directory"
++   "Sort Saves into Folders by Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SORT_SAVEFILES_BY_CONTENT_ENABLE,
+-   "Sort save files into folders named after the directory in which the content is located."
++   "Sort save files into folders named after the directory in which the game is located."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SORT_SAVESTATES_BY_CONTENT_ENABLE,
+-   "Sort Save States into Folders by Content Directory"
++   "Sort Save States into Folders by Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SORT_SAVESTATES_BY_CONTENT_ENABLE,
+-   "Sort save states in folders named after the directory in which the content is located."
++   "Sort save states in folders named after the directory in which the game is located."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_BLOCK_SRAM_OVERWRITE,
+@@ -4909,7 +4909,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_REPLAY_CHECKPOINT_DESERIALIZE,
+-   "Whether to deserialize checkpoints stored in replays during regular playback. Should be set to true for most cores, but some may exhibit janky behavior when deserializing content."
++   "Whether to deserialize checkpoints stored in replays during regular playback. Should be set to true for most cores, but some may exhibit janky behavior when deserializing game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SAVESTATE_AUTO_INDEX,
+@@ -4917,7 +4917,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVESTATE_AUTO_INDEX,
+-   "Before making a save state, the save state index is automatically increased. When loading content, the index will be set to the highest existing index."
++   "Before making a save state, the save state index is automatically increased. When loading game, the index will be set to the highest existing index."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REPLAY_AUTO_INDEX,
+@@ -4925,7 +4925,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REPLAY_AUTO_INDEX,
+-   "Before making a replay, the replay index is automatically increased. When loading content, the index will be set to the highest existing index."
++   "Before making a replay, the replay index is automatically increased. When loading game, the index will be set to the highest existing index."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SAVESTATE_MAX_KEEP,
+@@ -4949,7 +4949,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVESTATE_AUTO_SAVE,
+-   "Automatically make a save state when content is closed. This save state is loaded on startup if 'Auto Load State' is enabled."
++   "Automatically make a save state when game is closed. This save state is loaded on startup if 'Auto Load State' is enabled."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SAVESTATE_AUTO_LOAD,
+@@ -4985,43 +4985,43 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SORT_SCREENSHOTS_BY_CONTENT_ENABLE,
+-   "Sort Screenshots into Folders by Content Directory"
++   "Sort Screenshots into Folders by Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SORT_SCREENSHOTS_BY_CONTENT_ENABLE,
+-   "Sort screenshots in folders named after the directory in which the content is located."
++   "Sort screenshots in folders named after the directory in which the game is located."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SAVEFILES_IN_CONTENT_DIR_ENABLE,
+-   "Write Saves to Content Directory"
++   "Write Saves to Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVEFILES_IN_CONTENT_DIR_ENABLE,
+-   "Use content directory as save file directory."
++   "Use game directory as save file directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SAVESTATES_IN_CONTENT_DIR_ENABLE,
+-   "Write Save States to Content Directory"
++   "Write Save States to Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVESTATES_IN_CONTENT_DIR_ENABLE,
+-   "Use content directory as save state directory."
++   "Use game directory as save state directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SYSTEMFILES_IN_CONTENT_DIR_ENABLE,
+-   "System Files are in Content Directory"
++   "System Files are in Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SYSTEMFILES_IN_CONTENT_DIR_ENABLE,
+-   "Use content directory as System/BIOS directory."
++   "Use game directory as System/BIOS directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SCREENSHOTS_IN_CONTENT_DIR_ENABLE,
+-   "Write Screenshots to Content Directory"
++   "Write Screenshots to Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SCREENSHOTS_IN_CONTENT_DIR_ENABLE,
+-   "Use content directory as screenshot directory."
++   "Use game directory as screenshot directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CONTENT_RUNTIME_LOG,
+@@ -5029,7 +5029,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CONTENT_RUNTIME_LOG,
+-   "Keep track of how long each item of content has run for, with records separated by core."
++   "Keep track of how long each item of game has run for, with records separated by core."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CONTENT_RUNTIME_LOG_AGGREGATE,
+@@ -5037,7 +5037,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CONTENT_RUNTIME_LOG_AGGREGATE,
+-   "Keep track of how long each item of content has run for, recorded as the aggregate total across all cores."
++   "Keep track of how long each item of game has run for, recorded as the aggregate total across all cores."
+    )
+ 
+ /* Settings > Logging */
+@@ -5143,7 +5143,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_USE_LAST_START_DIRECTORY,
+-   "Open File Browser at the last used location when loading content from the Start Directory. Note: Location will be reset to default upon restarting RetroArch."
++   "Open File Browser at the last used location when loading game from the Start Directory. Note: Location will be reset to default upon restarting RetroArch."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_SUGGEST_ALWAYS,
+@@ -5186,11 +5186,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_FASTFORWARD_RATIO,
+-   "The maximum rate at which content will be run when using fast-forward (e.g., 5.0x for 60 fps content = 300 fps cap). If set to 0.0x, fast-forward ratio is unlimited (no FPS cap)."
++   "The maximum rate at which game will be run when using fast-forward (e.g., 5.0x for 60 fps game = 300 fps cap). If set to 0.0x, fast-forward ratio is unlimited (no FPS cap)."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_FASTFORWARD_RATIO,
+-   "The maximum rate at which content will be run when using fast forward. (E.g. 5.0 for 60 fps content => 300 fps cap).\nRetroArch will go to sleep to ensure that the maximum rate will not be exceeded. Do not rely on this cap to be perfectly accurate."
++   "The maximum rate at which game will be run when using fast forward. (E.g. 5.0 for 60 fps game => 300 fps cap).\nRetroArch will go to sleep to ensure that the maximum rate will not be exceeded. Do not rely on this cap to be perfectly accurate."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_FASTFORWARD_FRAMESKIP,
+@@ -5206,7 +5206,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SLOWMOTION_RATIO,
+-   "The rate that content will play when using slow-motion."
++   "The rate that game will play when using slow-motion."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_ENUM_THROTTLE_FRAMERATE,
+@@ -5979,11 +5979,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SHOW_LOAD_CONTENT_ANIMATION,
+-   "\"Load Content\" Startup Notification"
++   "\"Load Game\" Startup Notification"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_SHOW_LOAD_CONTENT_ANIMATION,
+-   "Show a brief launch feedback animation when loading content."
++   "Show a brief launch feedback animation when loading game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NOTIFICATION_SHOW_AUTOCONFIG,
+@@ -6039,7 +6039,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_NOTIFICATION_SHOW_SET_INITIAL_DISK,
+-   "Display an on-screen message when automatically restoring at launch the last used disc of multi-disc content loaded via M3U playlists."
++   "Display an on-screen message when automatically restoring at launch the last used disc of multi-disc game loaded via M3U playlists."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NOTIFICATION_SHOW_DISK_CONTROL,
+@@ -6063,7 +6063,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_NOTIFICATION_SHOW_FAST_FORWARD,
+-   "Display an on-screen indicator when fast-forwarding content."
++   "Display an on-screen indicator when fast-forwarding game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NOTIFICATION_SHOW_SCREENSHOT,
+@@ -6238,7 +6238,7 @@ MSG_HASH(
+ 
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SETTINGS,
+-   "Appearance"
++   "Theme Settings"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_SETTINGS,
+@@ -6254,43 +6254,43 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PAUSE_LIBRETRO,
+-   "Pause Content When Menu Is Active"
++   "Pause Game When Menu Is Active"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PAUSE_LIBRETRO,
+-   "Pause the content if the menu is active."
++   "Pause the game if the menu is active."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PAUSE_NONACTIVE,
+-   "Pause Content When Not Active"
++   "Pause Game When Not Active"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PAUSE_NONACTIVE,
+-   "Pause content when RetroArch is not the active window."
++   "Pause game when RetroArch is not the active window."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUIT_ON_CLOSE_CONTENT,
+-   "Quit on Close Content"
++   "Quit on Close Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUIT_ON_CLOSE_CONTENT,
+-   "Automatically quit RetroArch when closing content. 'CLI' quits only when content is launched via command line."
++   "Automatically quit RetroArch when closing game. 'CLI' quits only when game is launched via command line."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SAVESTATE_RESUME,
+-   "Resume Content After Using Save States"
++   "Resume Game After Using Save States"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_SAVESTATE_RESUME,
+-   "Automatically close the menu and resume content after saving or loading a state. Disabling this can improve save state performance on very slow devices."
++   "Automatically close the menu and resume game after saving or loading a state. Disabling this can improve save state performance on very slow devices."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_INSERT_DISK_RESUME,
+-   "Resume Content After Changing Discs"
++   "Resume Game After Changing Discs"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_INSERT_DISK_RESUME,
+-   "Automatically close the menu and resume content after inserting or loading a new disc."
++   "Automatically close the menu and resume game after inserting or loading a new disc."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NAVIGATION_WRAPAROUND,
+@@ -6463,11 +6463,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SHOW_LOAD_CONTENT,
+-   "Show 'Load Content'"
++   "Show 'Load Game'"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_SHOW_LOAD_CONTENT,
+-   "Show the 'Load Content' option in the Main Menu."
++   "Show the 'Load Game' option in the Main Menu."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_SHOW_LOAD_DISC,
+@@ -6633,11 +6633,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CONTENT_SHOW_ADD_ENTRY,
+-   "Show 'Import Content'"
++   "Show 'Import Game'"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CONTENT_SHOW_ADD_ENTRY,
+-   "Show the 'Import Content' entry inside the Main Menu or Playlists."
++   "Show the 'Import Game' entry inside the Main Menu or Playlists."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_ADD_CONTENT_ENTRY_DISPLAY_MAIN_TAB,
+@@ -6669,7 +6669,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CONTENT_SHOW_EXPLORE,
+-   "Show the content explorer option."
++   "Show the game explorer option."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CONTENT_SHOW_CONTENTLESS_CORES,
+@@ -6756,7 +6756,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUICK_MENU_SHOW_RESUME_CONTENT,
+-   "Show the resume content option."
++   "Show the resume game option."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_RESTART_CONTENT,
+@@ -6764,15 +6764,15 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUICK_MENU_SHOW_RESTART_CONTENT,
+-   "Show the restart content option."
++   "Show the restart game option."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_CLOSE_CONTENT,
+-   "Show 'Close Content'"
++   "Show 'Close Game'"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUICK_MENU_SHOW_CLOSE_CONTENT,
+-   "Show the 'Close Content' option."
++   "Show the 'Close Game' option."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_SAVESTATE_SUBMENU,
+@@ -6896,11 +6896,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_SAVE_CONTENT_DIR_OVERRIDES,
+-   "Show 'Save Content Directory Overrides'"
++   "Show 'Save Game Directory Overrides'"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUICK_MENU_SHOW_SAVE_CONTENT_DIR_OVERRIDES,
+-   "Show the 'Save Content Directory Overrides' option in the 'Overrides' menu."
++   "Show the 'Save Game Directory Overrides' option in the 'Overrides' menu."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_SAVE_GAME_OVERRIDES,
+@@ -6948,7 +6948,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUICK_MENU_SHOW_SET_CORE_ASSOCIATION,
+-   "Show the 'Set Core Association' option when content is not running."
++   "Show the 'Set Core Association' option when game is not running."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_RESET_CORE_ASSOCIATION,
+@@ -6956,7 +6956,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUICK_MENU_SHOW_RESET_CORE_ASSOCIATION,
+-   "Show the 'Reset Core Association' option when content is not running."
++   "Show the 'Reset Core Association' option when game is not running."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_DOWNLOAD_THUMBNAILS,
+@@ -6964,7 +6964,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_QUICK_MENU_SHOW_DOWNLOAD_THUMBNAILS,
+-   "Show the 'Download Thumbnails' option when content is not running."
++   "Show the 'Download Thumbnails' option when game is not running."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_SHOW_INFORMATION,
+@@ -7227,7 +7227,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_THUMBNAIL_BACKGROUND_ENABLE,
+-   "Enables padding of unused space in thumbnail images with a solid background. This ensures a uniform display size for all images, improving menu appearance when viewing mixed content thumbnails with varying base dimensions."
++   "Enables padding of unused space in thumbnail images with a solid background. This ensures a uniform display size for all images, improving menu appearance when viewing mixed game thumbnails with varying base dimensions."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_TICKER_TYPE,
+@@ -7961,7 +7961,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLIST_SORT_ALPHABETICAL,
+-   "Sort content playlists in alphabetical order, excluding the 'History', 'Images', 'Music' and 'Videos' playlists."
++   "Sort game playlists in alphabetical order, excluding the 'History', 'Images', 'Music' and 'Videos' playlists."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_USE_OLD_FORMAT,
+@@ -7997,7 +7997,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_SHOW_HISTORY_ICONS,
+-   "Show Content Specific Icons in History and Favorites"
++   "Show Game Specific Icons in History and Favorites"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLIST_SHOW_HISTORY_ICONS,
+@@ -8109,7 +8109,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLIST_FUZZY_ARCHIVE_MATCH,
+-   "When searching playlists for entries associated with compressed files, match only the archive file name instead of [file name]+[content]. Enable this to avoid duplicate content history entries when loading compressed files."
++   "When searching playlists for entries associated with compressed files, match only the archive file name instead of [file name]+[game]. Enable this to avoid duplicate game history entries when loading compressed files."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SCAN_WITHOUT_CORE_MATCH,
+@@ -8117,7 +8117,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SCAN_WITHOUT_CORE_MATCH,
+-   "Allow content to be scanned and added to a playlist without a core installed that supports it."
++   "Allow game to be scanned and added to a playlist without a core installed that supports it."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SCAN_SERIAL_AND_CRC,
+@@ -8125,11 +8125,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SCAN_SERIAL_AND_CRC,
+-   "Sometimes ISOs duplicate serials, particularly with PSP/PSN titles. Relying solely on the serial can sometimes cause the scanner to put content in the wrong system. This adds a CRC check, which slows down scanning considerably, but may be more accurate."
++   "Sometimes ISOs duplicate serials, particularly with PSP/PSN titles. Relying solely on the serial can sometimes cause the scanner to put game in the wrong system. This adds a CRC check, which slows down scanning considerably, but may be more accurate."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_LIST,
+-   "Manage Playlists"
++   "Playlists Settings"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLIST_MANAGER_LIST,
+@@ -8172,7 +8172,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLIST_MANAGER_DEFAULT_CORE,
+-   "Specify core to use when launching content via a playlist entry that does not have an existing core association."
++   "Specify core to use when launching game via a playlist entry that does not have an existing core association."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_RESET_CORES,
+@@ -8188,7 +8188,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE,
+-   "Change how the content labels are displayed in this playlist."
++   "Change how the game labels are displayed in this playlist."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_SORT_MODE,
+@@ -8212,7 +8212,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_PLAYLIST_MANAGER_REFRESH_PLAYLIST,
+-   "Add new content and remove invalid entries by repeating the 'Manual Scan' operation last used to create or edit the playlist."
++   "Add new game and remove invalid entries by repeating the 'Manual Scan' operation last used to create or edit the playlist."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DELETE_PLAYLIST,
+@@ -8278,7 +8278,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_DISCORD_ALLOW,
+-   "Allow the Discord app to show data about the content played.\nOnly available with the native desktop client."
++   "Allow the Discord app to show data about the game played.\nOnly available with the native desktop client."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_LOCATION_ALLOW,
+@@ -8596,7 +8596,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVEFILE_DIRECTORY,
+-   "Save all save files to this directory. If not set, will try to save inside the content file's working directory."
++   "Save all save files to this directory. If not set, will try to save inside the game file's working directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_SAVEFILE_DIRECTORY,
+@@ -8608,7 +8608,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVESTATE_DIRECTORY,
+-   "Save states and replays are stored in this directory. If not set, will attempt to save them to the directory where the content is located."
++   "Save states and replays are stored in this directory. If not set, will attempt to save them to the directory where the game is located."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CACHE_DIRECTORY,
+@@ -8616,7 +8616,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CACHE_DIRECTORY,
+-   "Archived content will be temporarily extracted to this directory."
++   "Archived game will be temporarily extracted to this directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_LOG_DIR,
+@@ -8789,7 +8789,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SCAN_DIRECTORY,
+-   "Scans a directory for content that matches the database."
++   "Scans a directory for game that matches the database."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SCAN_THIS_DIRECTORY,
+@@ -8797,7 +8797,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_SCAN_THIS_DIRECTORY,
+-   "Select this to scan the current directory for content."
++   "Select this to scan the current directory for game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SCAN_FILE,
+@@ -8805,7 +8805,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SCAN_FILE,
+-   "Scans a file for content that matches the database."
++   "Scans a file for game that matches the database."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_LIST,
+@@ -8813,7 +8813,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_LIST,
+-   "Configurable scan based on content file names. Does not require content to match the database."
++   "Configurable scan based on game file names. Does not require game to match the database."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SCAN_ENTRY,
+@@ -8835,11 +8835,11 @@ MSG_HASH(
+ 
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_DIR,
+-   "Content Directory"
++   "Game Directory"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_DIR,
+-   "Select a directory to scan for content."
++   "Select a directory to scan for game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_SYSTEM_NAME,
+@@ -8847,7 +8847,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_SYSTEM_NAME,
+-   "Specify a 'system name' with which to associate scanned content. Used to name to the generated playlist file and to identify playlist thumbnails."
++   "Specify a 'system name' with which to associate scanned game. Used to name to the generated playlist file and to identify playlist thumbnails."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_SYSTEM_NAME_CUSTOM,
+@@ -8855,7 +8855,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_SYSTEM_NAME_CUSTOM,
+-   "Manually specify a 'system name' for scanned content. Only used when 'System Name' is set to '<Custom>'."
++   "Manually specify a 'system name' for scanned game. Only used when 'System Name' is set to '<Custom>'."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_CORE_NAME,
+@@ -8863,7 +8863,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_CORE_NAME,
+-   "Select a default core to use when launching scanned content."
++   "Select a default core to use when launching scanned game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_FILE_EXTS,
+@@ -8879,7 +8879,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_SEARCH_RECURSIVELY,
+-   "When enabled, all subdirectories of the specified 'Content Directory' will be included in the scan."
++   "When enabled, all subdirectories of the specified 'Game Directory' will be included in the scan."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_SEARCH_ARCHIVES,
+@@ -8887,7 +8887,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_SEARCH_ARCHIVES,
+-   "When enabled, archive files (.zip, .7z, etc.) will be searched for valid/supported content. May have a significant impact on scan performance."
++   "When enabled, archive files (.zip, .7z, etc.) will be searched for valid/supported game. May have a significant impact on scan performance."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_DAT_FILE,
+@@ -8895,7 +8895,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_DAT_FILE,
+-   "Select a Logiqx or MAME List XML DAT file to enable automatic naming of scanned arcade content (MAME, FinalBurn Neo, etc.)."
++   "Select a Logiqx or MAME List XML DAT file to enable automatic naming of scanned arcade game (MAME, FinalBurn Neo, etc.)."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_DAT_FILE_FILTER,
+@@ -8903,7 +8903,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_DAT_FILE_FILTER,
+-   "When using an arcade DAT file, content will only be added to the playlist if a matching DAT file entry is found."
++   "When using an arcade DAT file, game will only be added to the playlist if a matching DAT file entry is found."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_OVERWRITE,
+@@ -8911,7 +8911,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_OVERWRITE,
+-   "When enabled, any existing playlist will be deleted before scanning content. When disabled, existing playlist entries are preserved and only content currently missing from the playlist will be added."
++   "When enabled, any existing playlist will be deleted before scanning game. When disabled, existing playlist entries are preserved and only game currently missing from the playlist will be added."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_VALIDATE_ENTRIES,
+@@ -8919,7 +8919,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_VALIDATE_ENTRIES,
+-   "When enabled, entries in any existing playlist will be verified before scanning new content. Entries referring to missing content and/or files with invalid extensions will be removed."
++   "When enabled, entries in any existing playlist will be verified before scanning new game. Entries referring to missing game and/or files with invalid extensions will be removed."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_START,
+@@ -8927,7 +8927,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MANUAL_CONTENT_SCAN_START,
+-   "Scan selected content."
++   "Scan selected game."
+    )
+ 
+ /* Explore tab */
+@@ -9124,7 +9124,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_RUN,
+-   "Start the content."
++   "Start the game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_RENAME_ENTRY,
+@@ -9148,7 +9148,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_ADD_TO_FAVORITES_PLAYLIST,
+-   "Add the content to 'Favorites'."
++   "Add the game to 'Favorites'."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_ADD_TO_PLAYLIST,
+@@ -9156,7 +9156,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_ADD_TO_PLAYLIST,
+-   "Add the content to a playlist."
++   "Add the game to a playlist."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CREATE_NEW_PLAYLIST,
+@@ -9172,7 +9172,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SET_CORE_ASSOCIATION,
+-   "Set the core associated with this content."
++   "Set the core associated with this game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_RESET_CORE_ASSOCIATION,
+@@ -9180,7 +9180,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_RESET_CORE_ASSOCIATION,
+-   "Reset the core associated with this content."
++   "Reset the core associated with this game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_INFORMATION,
+@@ -9188,7 +9188,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_INFORMATION,
+-   "View more information about the content."
++   "View more information about the game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DOWNLOAD_PL_ENTRY_THUMBNAILS,
+@@ -9196,7 +9196,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_DOWNLOAD_PL_ENTRY_THUMBNAILS,
+-   "Download screenshot/box art/title screen thumbnail images for current content. Updates any existing thumbnails."
++   "Download screenshot/box art/title screen thumbnail images for current game. Updates any existing thumbnails."
+    )
+ 
+ /* Playlist Item > Set Core Association */
+@@ -9245,7 +9245,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_RESUME_CONTENT,
+-   "Resume the content and leave the Quick Menu."
++   "Resume the game and leave the Quick Menu."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_RESTART_CONTENT,
+@@ -9253,15 +9253,15 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_RESTART_CONTENT,
+-   "Restart the content from the beginning."
++   "Restart the game from the beginning."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CLOSE_CONTENT,
+-   "Close Content"
++   "Close Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CLOSE_CONTENT,
+-   "Close the content. Any unsaved changes might be lost."
++   "Close the game. Any unsaved changes might be lost."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_TAKE_SCREENSHOT,
+@@ -9309,7 +9309,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_UNDO_LOAD_STATE,
+-   "If a state was loaded, content will go back to the state prior to loading."
++   "If a state was loaded, game will go back to the state prior to loading."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_UNDO_SAVE_STATE,
+@@ -9357,7 +9357,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_ADD_TO_FAVORITES,
+-   "Add the content to 'Favorites'."
++   "Add the game to 'Favorites'."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QUICK_MENU_START_RECORDING,
+@@ -9405,7 +9405,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CORE_OPTIONS,
+-   "Change the options for the content."
++   "Change the options for the game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_INPUT_REMAPPING_OPTIONS,
+@@ -9413,7 +9413,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CORE_INPUT_REMAPPING_OPTIONS,
+-   "Change the controls for the content."
++   "Change the controls for the game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_CHEAT_OPTIONS,
+@@ -9464,7 +9464,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CORE_OPTION_OVERRIDE_LIST,
+-   "Save or remove option overrides for the current content."
++   "Save or remove option overrides for the current game."
+    )
+ 
+ /* Quick Menu > Options > Manage Core Options */
+@@ -9475,7 +9475,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_GAME_SPECIFIC_CORE_OPTIONS_CREATE,
+-   "Save core options which will apply for the current content only."
++   "Save core options which will apply for the current game only."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_GAME_SPECIFIC_CORE_OPTIONS_REMOVE,
+@@ -9483,23 +9483,23 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_GAME_SPECIFIC_CORE_OPTIONS_REMOVE,
+-   "Delete core options which will apply for the current content only."
++   "Delete core options which will apply for the current game only."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_FOLDER_SPECIFIC_CORE_OPTIONS_CREATE,
+-   "Save Content Directory Options"
++   "Save Game Directory Options"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_FOLDER_SPECIFIC_CORE_OPTIONS_CREATE,
+-   "Save core options which will apply for all content loaded from the same directory as the current file."
++   "Save core options which will apply for all game loaded from the same directory as the current file."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_FOLDER_SPECIFIC_CORE_OPTIONS_REMOVE,
+-   "Remove Content Directory Options"
++   "Remove Game Directory Options"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_FOLDER_SPECIFIC_CORE_OPTIONS_REMOVE,
+-   "Delete core options which will apply for all content loaded from the same directory as the current file."
++   "Delete core options which will apply for all game loaded from the same directory as the current file."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_OPTION_OVERRIDE_INFO,
+@@ -9519,11 +9519,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CORE_OPTIONS_FLUSH,
+-   "Flush Options to Disk"
++   "Save Options"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CORE_OPTIONS_FLUSH,
+-   "Force current settings to be written to active options file. Ensures options are preserved in the event that a core bug causes improper shutdown of the frontend."
++   "Save this core's options and screen ratio now."
+    )
+ 
+ /* - Legacy (unused) */
+@@ -9544,7 +9544,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_FILE_MANAGER_LIST,
+-   "Load, save or remove input remap files for the current content."
++   "Load, save or remove input remap files for the current game."
+    )
+ 
+ /* Quick Menu > Controls > Manage Remap Files */
+@@ -9579,7 +9579,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_FILE_SAVE_CORE,
+-   "Save a remap file which will apply for all content loaded with this core."
++   "Save a remap file which will apply for all game loaded with this core."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMAP_FILE_REMOVE_CORE,
+@@ -9587,23 +9587,23 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_FILE_REMOVE_CORE,
+-   "Delete the remap file which will apply for all content loaded with this core."
++   "Delete the remap file which will apply for all game loaded with this core."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMAP_FILE_SAVE_CONTENT_DIR,
+-   "Save Content Directory Remap File"
++   "Save Game Directory Remap File"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_FILE_SAVE_CONTENT_DIR,
+-   "Save a remap file which will apply for all content loaded from the same directory as the current file."
++   "Save a remap file which will apply for all game loaded from the same directory as the current file."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMAP_FILE_REMOVE_CONTENT_DIR,
+-   "Remove Game Content Directory Remap File"
++   "Remove Game Directory Remap File"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_FILE_REMOVE_CONTENT_DIR,
+-   "Delete the remap file which will apply for all content loaded from the same directory as the current file."
++   "Delete the remap file which will apply for all game loaded from the same directory as the current file."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMAP_FILE_SAVE_GAME,
+@@ -9611,7 +9611,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_FILE_SAVE_GAME,
+-   "Save a remap file which will apply for the current content only."
++   "Save a remap file which will apply for the current game only."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMAP_FILE_REMOVE_GAME,
+@@ -9619,7 +9619,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMAP_FILE_REMOVE_GAME,
+-   "Delete the remap file which will apply for the current content only."
++   "Delete the remap file which will apply for the current game only."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMAP_FILE_RESET,
+@@ -10044,7 +10044,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_DISK_TRAY_EJECT,
+-   "Open virtual disc tray and remove currently loaded disc. If 'Pause Content When Menu Is Active' is enabled, some cores may not register changes unless content is resumed for a few seconds after each disc control action."
++   "Open virtual disc tray and remove currently loaded disc. If 'Pause Game When Menu Is Active' is enabled, some cores may not register changes unless game is resumed for a few seconds after each disc control action."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DISK_TRAY_INSERT,
+@@ -10052,7 +10052,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_DISK_TRAY_INSERT,
+-   "Insert disc corresponding to 'Current Disc Index' and close virtual disc tray. If 'Pause Content When Menu Is Active' is enabled, some cores may not register changes unless content is resumed for a few seconds after each disc control action."
++   "Insert disc corresponding to 'Current Disc Index' and close virtual disc tray. If 'Pause Game When Menu Is Active' is enabled, some cores may not register changes unless game is resumed for a few seconds after each disc control action."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DISK_IMAGE_APPEND,
+@@ -10095,7 +10095,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_SHADER_WATCH_FOR_CHANGES,
+-   "Watch shader files for new changes. After saving changes to a shader on disk, it will automatically be recompiled and applied to the content."
++   "Watch shader files for new changes. After saving changes to a shader on disk, it will automatically be recompiled and applied to the game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_SHADER_REMEMBER_LAST_DIR,
+@@ -10248,11 +10248,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_SHADER_PRESET_SAVE_PARENT,
+-   "Save Content Directory Preset"
++   "Save Game Directory Preset"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_SHADER_PRESET_SAVE_PARENT,
+-   "Save the current shader settings as the default for all files in the current content directory."
++   "Save the current shader settings as the default for all files in the current game directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_SHADER_PRESET_SAVE_GAME,
+@@ -10260,7 +10260,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_SHADER_PRESET_SAVE_GAME,
+-   "Save the current shader settings as the default settings for the content."
++   "Save the current shader settings as the default settings for the game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NO_PRESETS_FOUND,
+@@ -10272,7 +10272,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_SHADER_PRESET_REMOVE_GLOBAL,
+-   "Remove the Global Preset, used by all content and all cores."
++   "Remove the Global Preset, used by all game and all cores."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_SHADER_PRESET_REMOVE_CORE,
+@@ -10280,15 +10280,15 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_SHADER_PRESET_REMOVE_CORE,
+-   "Remove the Core Preset, used by all content ran with the currently loaded core."
++   "Remove the Core Preset, used by all game ran with the currently loaded core."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_SHADER_PRESET_REMOVE_PARENT,
+-   "Remove Content Directory Preset"
++   "Remove Game Directory Preset"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_VIDEO_SHADER_PRESET_REMOVE_PARENT,
+-   "Remove the Content Directory Preset, used by all content inside the current working directory."
++   "Remove the Game Directory Preset, used by all game inside the current working directory."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_VIDEO_SHADER_PRESET_REMOVE_GAME,
+@@ -10338,7 +10338,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVE_CURRENT_CONFIG_OVERRIDE_CORE,
+-   "Save an override configuration file which will apply for all content loaded with this core. Will take precedence over the main configuration."
++   "Save an override configuration file which will apply for all game loaded with this core. Will take precedence over the main configuration."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMOVE_CURRENT_CONFIG_OVERRIDE_CORE,
+@@ -10346,23 +10346,23 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMOVE_CURRENT_CONFIG_OVERRIDE_CORE,
+-   "Delete the override configuration file which will apply for all content loaded with this core."
++   "Delete the override configuration file which will apply for all game loaded with this core."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SAVE_CURRENT_CONFIG_OVERRIDE_CONTENT_DIR,
+-   "Save Content Directory Overrides"
++   "Save Game Directory Overrides"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVE_CURRENT_CONFIG_OVERRIDE_CONTENT_DIR,
+-   "Save an override configuration file which will apply for all content loaded from the same directory as the current file. Will take precedence over the main configuration."
++   "Save an override configuration file which will apply for all game loaded from the same directory as the current file. Will take precedence over the main configuration."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMOVE_CURRENT_CONFIG_OVERRIDE_CONTENT_DIR,
+-   "Remove Content Directory Overrides"
++   "Remove Game Directory Overrides"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMOVE_CURRENT_CONFIG_OVERRIDE_CONTENT_DIR,
+-   "Delete the override configuration file which will apply for all content loaded from the same directory as the current file."
++   "Delete the override configuration file which will apply for all game loaded from the same directory as the current file."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SAVE_CURRENT_CONFIG_OVERRIDE_GAME,
+@@ -10370,7 +10370,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SAVE_CURRENT_CONFIG_OVERRIDE_GAME,
+-   "Save an override configuration file which will apply for the current content only. Will take precedence over the main configuration."
++   "Save an override configuration file which will apply for the current game only. Will take precedence over the main configuration."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_REMOVE_CURRENT_CONFIG_OVERRIDE_GAME,
+@@ -10378,7 +10378,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_REMOVE_CURRENT_CONFIG_OVERRIDE_GAME,
+-   "Delete the override configuration file which will apply for the current content only."
++   "Delete the override configuration file which will apply for the current game only."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_OVERRIDE_UNLOAD,
+@@ -10492,7 +10492,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_RDB_ENTRY_DETAIL,
+-   "Show database information for current content."
++   "Show database information for current game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NO_ENTRIES_TO_DISPLAY,
+@@ -11046,7 +11046,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DIRECTORY_CONTENT,
+-   "<Content Directory>"
++   "<Game Directory>"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_DIRECTORY_DEFAULT,
+@@ -11310,11 +11310,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE_REMOVE_PARENS,
+-   "Remove () Content"
++   "Remove () Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE_REMOVE_BRACKETS,
+-   "Remove [] Content"
++   "Remove [] Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE_REMOVE_PARENS_AND_BRACKETS,
+@@ -11350,7 +11350,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_THUMBNAIL_MODE_LOGOS,
+-   "Content Logo"
++   "Game Logo"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SCROLL_NORMAL,
+@@ -11362,11 +11362,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_ON,
+-   "ON"
++   "On"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_OFF,
+-   "OFF"
++   "Off"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_YES,
+@@ -11454,11 +11454,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CONTENT,
+-   "Content"
++   "Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_SYSTEM_NAME_USE_CONTENT_DIR,
+-   "<Content Directory>"
++   "<Game Directory>"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_SYSTEM_NAME_USE_CUSTOM,
+@@ -11709,7 +11709,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_RGUI_ASPECT_RATIO_LOCK,
+-   "Ensures that the menu is always displayed with the correct aspect ratio. If disabled, the quick menu will be stretched to match the currently loaded content."
++   "Ensures that the menu is always displayed with the correct aspect ratio. If disabled, the quick menu will be stretched to match the currently loaded game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_RGUI_MENU_COLOR_THEME,
+@@ -11733,7 +11733,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MENU_RGUI_TRANSPARENCY,
+-   "Enable background display of content while Quick Menu is active. Disabling transparency may alter theme colors."
++   "Enable background display of game while Quick Menu is active. Disabling transparency may alter theme colors."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_RGUI_SHADOWS,
+@@ -12195,7 +12195,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_FONT_COLOR_RED,
+-   "Font Color (Red)"
++   "Font Color"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MENU_FONT_COLOR_GREEN,
+@@ -12247,7 +12247,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME,
+-   "Color Theme"
++   "Theme Color"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_XMB_MENU_COLOR_THEME,
+@@ -12569,15 +12569,15 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_LEFT_THUMBNAILS_OZONE,
+-   "Replace the content metadata panel with another thumbnail."
++   "Replace the game metadata panel with another thumbnail."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_OZONE_SCROLL_CONTENT_METADATA,
+-   "Use Ticker Text for Content Metadata"
++   "Use Ticker Text for Game Metadata"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_OZONE_SCROLL_CONTENT_METADATA,
+-   "When enabled, each item of content metadata shown on the right sidebar of playlists (associated core, play time) will occupy a single line; strings exceeding the width of the sidebar will be displayed as scrolling ticker text. When disabled, each item of content metadata will be displayed statically, wrapped to occupy as many lines as required."
++   "When enabled, each item of game metadata shown on the right sidebar of playlists (associated core, play time) will occupy a single line; strings exceeding the width of the sidebar will be displayed as scrolling ticker text. When disabled, each item of game metadata will be displayed statically, wrapped to occupy as many lines as required."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_OZONE_THUMBNAIL_SCALE_FACTOR,
+@@ -12778,7 +12778,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_MATERIALUI_THUMBNAIL_BACKGROUND_ENABLE,
+-   "Enables padding of unused space in thumbnail images with a solid background. This ensures a uniform display size for all images, improving menu appearance when viewing mixed content thumbnails with varying base dimensions."
++   "Enables padding of unused space in thumbnail images with a solid background. This ensures a uniform display size for all images, improving menu appearance when viewing mixed game thumbnails with varying base dimensions."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_THUMBNAILS_MATERIALUI,
+@@ -12786,7 +12786,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_THUMBNAILS_MATERIALUI,
+-   "Main type of thumbnail to associate with each playlist entry. Typically serves as content icon."
++   "Main type of thumbnail to associate with each playlist entry. Typically serves as game icon."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_LEFT_THUMBNAILS_MATERIALUI,
+@@ -13016,7 +13016,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QT_MENU_VIEW_OPTIONS_SAVE_LAST_TAB,
+-   "Remember last content browser tab:"
++   "Remember last game browser tab:"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QT_MENU_VIEW_OPTIONS_THEME,
+@@ -13092,7 +13092,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QT_MENU_DOCK_CONTENT_BROWSER,
+-   "Content Browser"
++   "Game Browser"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_QT_THUMBNAIL_BOXART,
+@@ -13567,11 +13567,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_LOAD_CONTENT_HISTORY,
+-   "Select content from recent history playlist."
++   "Select game from recent history playlist."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_HELP_LOAD_CONTENT_HISTORY,
+-   "When content is loaded, content and libretro core combinations are saved to history.\nThe history is saved to a file in the same directory as the RetroArch config file. If no config file was loaded in startup, history will not be saved or loaded, and will not exist in the main menu."
++   "When game is loaded, game and libretro core combinations are saved to history.\nThe history is saved to a file in the same directory as the RetroArch config file. If no config file was loaded in startup, history will not be saved or loaded, and will not exist in the main menu."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_MULTIMEDIA_SETTINGS,
+@@ -13583,11 +13583,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_SUBSYSTEM_SETTINGS,
+-   "Access subsystem settings for current content."
++   "Access subsystem settings for current game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SUBSYSTEM_CONTENT_INFO,
+-   "Current Content: %s"
++   "Current Game: %s"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NO_NETPLAY_HOSTS_FOUND,
+@@ -13647,7 +13647,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_START_CORE,
+-   "Start core without content."
++   "Start core without game."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_SUPPORTED_CORES,
+@@ -13727,7 +13727,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NETPLAY_COMPAT_CONTENT_LOOK,
+-   "Looking for compatible content..."
++   "Looking for compatible game..."
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NETPLAY_COMPAT_CONTENT_NO_CORE,
+@@ -13739,11 +13739,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NETPLAY_COMPAT_CONTENT_FOUND,
+-   "Compatible content found"
++   "Compatible game found"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_NETPLAY_COMPAT_CONTENT_NOT_FOUND,
+-   "Failed to locate matching content by either CRC or filename"
++   "Failed to locate matching game by either CRC or filename"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_START_GONG,
+@@ -13830,11 +13830,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_RDB_ENTRY_START_CONTENT,
+-   "Start Content"
++   "Start Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CONTENT_HISTORY_PATH,
+-   "Content History Path"
++   "Game History Path"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CRT_SWITCH_RESOLUTION_OUTPUT_DISPLAY_ID,
+@@ -13862,11 +13862,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_HELP_LOADING_CONTENT,
+-   "Loading Content"
++   "Loading Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_HELP_SCANNING_CONTENT,
+-   "Scanning for Content"
++   "Scanning for Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_HELP_WHAT_IS_A_CORE,
+@@ -14065,7 +14065,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_CONTENT_DIR,
+-   "Content"
++   "Game"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_CONTENT_DIR,
+@@ -14135,15 +14135,15 @@ MSG_HASH(
+ 
+ MSG_HASH( /* FIXME Should be MSG_ */
+    MENU_ENUM_LABEL_VALUE_NETPLAY_START_WHEN_LOADED,
+-   "Netplay will start when content is loaded."
++   "Netplay will start when game is loaded."
+    )
+ MSG_HASH(
+    MSG_NETPLAY_NEED_CONTENT_LOADED,
+-   "Content must be loaded before starting netplay."
++   "Game must be loaded before starting netplay."
+    )
+ MSG_HASH( /* FIXME Should be MSG_ */
+    MENU_ENUM_LABEL_VALUE_NETPLAY_LOAD_CONTENT_MANUALLY,
+-   "Couldn't find a suitable core or content file, load manually."
++   "Couldn't find a suitable core or game file, load manually."
+    )
+ MSG_HASH( /* FIXME Should be MSG_ */
+    MENU_ENUM_LABEL_VALUE_VIDEO_DRIVER_FALLBACK,
+@@ -14171,7 +14171,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_SORRY_UNIMPLEMENTED_CORES_DONT_DEMAND_CONTENT_NETPLAY,
+-   "Sorry, unimplemented: cores that don't demand content cannot participate in netplay."
++   "Sorry, unimplemented: cores that don't demand game cannot participate in netplay."
+    )
+ MSG_HASH(
+    MSG_NATIVE,
+@@ -14476,7 +14476,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_PLAYLIST_MANAGER_REFRESH_INVALID_CONTENT_DIR,
+-   "Refresh failed - invalid/missing content directory: "
++   "Refresh failed - invalid/missing game directory: "
+    )
+ MSG_HASH(
+    MSG_PLAYLIST_MANAGER_REFRESH_INVALID_SYSTEM_NAME,
+@@ -14600,7 +14600,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_CONTENT_CRC32S_DIFFER,
+-   "Content CRC32s differ. Cannot use different games."
++   "Game CRC32s differ. Cannot use different games."
+    )
+ MSG_HASH(
+    MSG_CONTENT_NETPACKET_CRC32S_DIFFER,
+@@ -14612,7 +14612,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_CONTENT_LOADING_SKIPPED_IMPLEMENTATION_WILL_DO_IT,
+-   "Content loading skipped. Implementation will load it on its own."
++   "Game loading skipped. Implementation will load it on its own."
+    )
+ MSG_HASH(
+    MSG_CORE_DOES_NOT_SUPPORT_SAVESTATES,
+@@ -14660,7 +14660,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_COULD_NOT_READ_CONTENT_FILE,
+-   "Could not read content file"
++   "Could not read game file"
+    )
+ MSG_HASH(
+    MSG_COULD_NOT_READ_MOVIE_HEADER,
+@@ -14672,7 +14672,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_CRC32_CHECKSUM_MISMATCH,
+-   "CRC32 checksum mismatch between content file and saved content checksum in replay file header. Replay highly likely to desync on playback."
++   "CRC32 checksum mismatch between game file and saved game checksum in replay file header. Replay highly likely to desync on playback."
+    )
+ MSG_HASH(
+    MSG_CUSTOM_TIMING_GIVEN,
+@@ -14692,7 +14692,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_DID_NOT_FIND_A_VALID_CONTENT_PATCH,
+-   "Did not find a valid content patch."
++   "Did not find a valid game patch."
+    )
+ MSG_HASH(
+    MSG_DISCONNECT_DEVICE_FROM_A_VALID_PORT,
+@@ -14724,11 +14724,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_ERROR_LIBRETRO_CORE_REQUIRES_CONTENT,
+-   "Libretro core requires content, but nothing was provided."
++   "Libretro core requires game, but nothing was provided."
+    )
+ MSG_HASH(
+    MSG_ERROR_LIBRETRO_CORE_REQUIRES_SPECIAL_CONTENT,
+-   "Libretro core requires special content, but none were provided."
++   "Libretro core requires special game, but none were provided."
+    )
+ MSG_HASH(
+    MSG_ERROR_LIBRETRO_CORE_REQUIRES_VFS,
+@@ -14780,7 +14780,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_FAILED_TO_ALLOCATE_MEMORY_FOR_PATCHED_CONTENT,
+-   "Failed to allocate memory for patched content..."
++   "Failed to allocate memory for patched game..."
+    )
+ MSG_HASH(
+    MSG_FAILED_TO_APPLY_SHADER,
+@@ -14800,7 +14800,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_FAILED_TO_EXTRACT_CONTENT_FROM_COMPRESSED_FILE,
+-   "Failed to extract content from compressed file"
++   "Failed to extract game from compressed file"
+    )
+ MSG_HASH(
+    MSG_FAILED_TO_GET_NICKNAME_FROM_CLIENT,
+@@ -14812,7 +14812,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_FAILED_TO_LOAD_CONTENT,
+-   "Failed to load content."
++   "Failed to load game."
+    )
+ MSG_HASH(
+    MSG_FAILED_TO_LOAD_FROM_PLAYLIST,
+@@ -15120,7 +15120,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_LOADING_CONTENT_FILE,
+-   "Loading content file"
++   "Loading game file"
+    )
+ MSG_HASH(
+    MSG_LOADING_HISTORY_FILE,
+@@ -15164,7 +15164,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_NO_CONTENT_STARTING_DUMMY_CORE,
+-   "No content, starting dummy core."
++   "No game, starting dummy core."
+    )
+ MSG_HASH(
+    MSG_NO_SAVE_STATE_HAS_BEEN_OVERWRITTEN_YET,
+@@ -15252,7 +15252,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_REMOVING_TEMPORARY_CONTENT_FILE,
+-   "Removing temporary content file"
++   "Removing temporary game file"
+    )
+ MSG_HASH(
+    MSG_RESET,
+@@ -15464,7 +15464,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_PRESS_AGAIN_TO_CLOSE_CONTENT,
+-   "Press again to close content..."
++   "Press again to close game..."
+    )
+ MSG_HASH(
+    MSG_PRESS_AGAIN_TO_RESET,
+@@ -15616,7 +15616,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_PREPARING_FOR_CONTENT_SCAN,
+-   "Preparing for content scan..."
++   "Preparing for game scan..."
+    )
+ MSG_HASH(
+    MSG_INPUT_ENABLE_SETTINGS_PASSWORD,
+@@ -15652,7 +15652,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_DIRECTORY_REMAP_FILE_LOADED,
+-   "Content directory remap file loaded."
++   "Game directory remap file loaded."
+    )
+ MSG_HASH(
+    MSG_CORE_REMAP_FILE_LOADED,
+@@ -16016,11 +16016,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_MANUAL_CONTENT_SCAN_INVALID_CONTENT,
+-   "No valid content detected."
++   "No valid game detected."
+    )
+ MSG_HASH(
+    MSG_MANUAL_CONTENT_SCAN_START,
+-   "Scanning content: "
++   "Scanning game: "
+    )
+ MSG_HASH(
+    MSG_MANUAL_CONTENT_SCAN_PLAYLIST_CLEANUP,
+@@ -16152,11 +16152,11 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MSG_VRR_RUNLOOP_ENABLED,
+-   "Sync to exact content framerate enabled."
++   "Sync to exact game framerate enabled."
+    )
+ MSG_HASH(
+    MSG_VRR_RUNLOOP_DISABLED,
+-   "Sync to exact content framerate disabled."
++   "Sync to exact game framerate disabled."
+    )
+ MSG_HASH(
+    MSG_VIDEO_REFRESH_RATE_CHANGED,
+@@ -16294,7 +16294,7 @@ MSG_HASH(
+    )
+ MSG_HASH(
+    MENU_ENUM_LABEL_VALUE_WIFI_SETTINGS,
+-   "Wi-Fi"
++   "Wi-Fi Settings"
+    )
+ MSG_HASH(
+    MENU_ENUM_SUBLABEL_WIFI_SETTINGS,
+@@ -16962,3 +16962,257 @@ MSG_HASH(
+    "Show the 'Game AI' option."
+    )
+ #endif
++
++/* ---- Atari GameStation Pro ---- */
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_LIGHT_MODE,
++   "Change the console's RGB lighting: RGB, White or Orange. The choice is remembered."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_LIGHT_MODE,
++   "Console LED Color"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_GPU_BOOST,
++   "Raise the graphics chip clock from 304 to 400 MHz for smoother menus and video. The choice is remembered."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_GPU_BOOST,
++   "GPU Boost"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_BT_PAIR,
++   "Press Enter, choose Yes, then put the controller in pairing mode within 60 seconds. Needs a USB Bluetooth adapter plugged in at power-on."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_BT_PAIR,
++   "Pair Bluetooth Controller"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_BT_FORGET,
++   "Press Enter, then choose Yes to remove every paired Bluetooth controller."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_BT_FORGET,
++   "Forget Bluetooth Controllers"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_BT_OFF,
++   "Press Enter, then choose Yes to turn off every connected Bluetooth controller."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_BT_OFF,
++   "Turn Off Wireless Controllers"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_SETTINGS,
++   "Set up the wired connection: DHCP or a fixed IP address."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_SETTINGS,
++   "Network"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DATETIME_SETTINGS,
++   "Set the date, time and time zone."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DATETIME_SETTINGS,
++   "Date/Time"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_STATUS,
++   "Current state of the wired connection."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_STATUS,
++   "Connection Status"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_CONNTYPE,
++   "Which adapter to use for the network when both Ethernet and Wi-Fi are plugged in. Press Enter to choose."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_CONNTYPE,
++   "Connection Type"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_MODE,
++   "DHCP gets an address from the router automatically; Static uses the values below."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_MODE,
++   "IP Mode"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_IP,
++   "Fixed IP address used in Static mode, e.g. 192.168.0.50."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_IP,
++   "IP Address"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_MASK,
++   "Used in Static mode, e.g. 255.255.255.0."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_MASK,
++   "Subnet Mask"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_GW,
++   "Router address used in Static mode, e.g. 192.168.0.1."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_GW,
++   "Gateway"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_DNS,
++   "Name server used in Static mode, e.g. 192.168.0.1."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_DNS,
++   "DNS Server"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_FTP,
++   "Allow file transfers to the SD card over the network (no password)."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_FTP,
++   "FTP Server"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_NETCFG_APPLY,
++   "Press Enter, then choose Yes to apply the settings above now."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_NETCFG_APPLY,
++   "Apply Network Settings"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_YEAR,
++   "Set the date. Left/Right picks month, day or year; Up/Down changes it."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_YEAR,
++   "Date"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_MONTH,
++   "Set the month."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_MONTH,
++   "Month"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_DAY,
++   "Set the day of the month."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_DAY,
++   "Day"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_HOUR,
++   "Set the time. Left/Right picks hour, minute or AM/PM; Up/Down changes it. Follows the Clock Format."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_HOUR,
++   "Time"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_MINUTE,
++   "Set the minute."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_MINUTE,
++   "Minute"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_AMPM,
++   "Morning or afternoon. Works with the 12-hour clock; on the 24-hour clock it moves the hour by 12."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_AMPM,
++   "AM / PM"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_CLOCKFMT,
++   "Show the time as 12-hour (AM/PM) or 24-hour, here and in the top-right corner."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_CLOCKFMT,
++   "Clock Format"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_TZ,
++   "Choose your time zone (daylight saving is automatic where it applies)."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_TZ,
++   "Time Zone"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_AUTOSYNC,
++   "Set the clock from the internet each time the console starts."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_AUTOSYNC,
++   "Sync Clock at Boot"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DT_SYNCNOW,
++   "Press Enter, then choose Yes to set the clock from the internet now."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DT_SYNCNOW,
++   "Sync Clock From Network"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_OD_COMMANDER,
++   "Open the OD Commander file manager. RetroArch returns when you exit it."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_OD_COMMANDER,
++   "OD Commander"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_RUMBLE_TEST,
++   "Vibrate every connected controller: strong motor for one second, then weak motor for one second."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_RUMBLE_TEST,
++   "Rumble Test"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_PLAYLIST_MANAGER_ICON,
++   "Choose the cross bar icon set used for this playlist and its games."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_ICON,
++   "Playlist Icon"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_DELETE_SCREENSHOT,
++   "Permanently delete this screenshot file from the storage device."
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_DELETE_SCREENSHOT,
++   "Delete Screenshot"
++   )
++MSG_HASH(
++   MENU_ENUM_SUBLABEL_VIEW_SCREENSHOT,
++   "View Image"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_VIEW_SCREENSHOT,
++   "View"
++   )
++MSG_HASH(
++   MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME_TRUE_GREEN,
++   "True Green"
++   )
+diff --git a/msg_hash.h b/msg_hash.h
+index 25a1423..2931ac3 100644
+--- a/msg_hash.h
++++ b/msg_hash.h
+@@ -795,6 +795,7 @@ enum msg_hash_enums
+    MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME_MIDGAR,
+    MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME_GRAY_DARK,
+    MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME_GRAY_LIGHT,
++   MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME_TRUE_GREEN,
+ 
+    MENU_LABEL(SHADER_PIPELINE_RIBBON_SIMPLIFIED),
+    MENU_LABEL(SHADER_PIPELINE_RIBBON),
+@@ -1420,6 +1421,32 @@ enum msg_hash_enums
+ 
+    /* Video */
+    MENU_LABEL(BRIGHTNESS_CONTROL),
++   MENU_LABEL(LIGHT_MODE),
++   MENU_LABEL(GPU_BOOST),
++   MENU_LABEL(BT_PAIR),
++   MENU_LABEL(BT_FORGET),
++   MENU_LABEL(BT_OFF),
++   MENU_LABEL(NETCFG_SETTINGS),
++   MENU_LABEL(DATETIME_SETTINGS),
++   MENU_LABEL(NETCFG_STATUS),
++   MENU_LABEL(NETCFG_CONNTYPE),
++   MENU_LABEL(NETCFG_MODE),
++   MENU_LABEL(NETCFG_IP),
++   MENU_LABEL(NETCFG_MASK),
++   MENU_LABEL(NETCFG_GW),
++   MENU_LABEL(NETCFG_DNS),
++   MENU_LABEL(NETCFG_FTP),
++   MENU_LABEL(NETCFG_APPLY),
++   MENU_LABEL(DT_YEAR),
++   MENU_LABEL(DT_MONTH),
++   MENU_LABEL(DT_DAY),
++   MENU_LABEL(DT_HOUR),
++   MENU_LABEL(DT_MINUTE),
++   MENU_LABEL(DT_AMPM),
++   MENU_LABEL(DT_CLOCKFMT),
++   MENU_LABEL(DT_TZ),
++   MENU_LABEL(DT_AUTOSYNC),
++   MENU_LABEL(DT_SYNCNOW),
+    MENU_LABEL(CRT_SWITCH_RESOLUTION),
+    MENU_LABEL(CRT_SWITCH_RESOLUTION_SUPER),
+    MENU_LABEL(CRT_SWITCH_RESOLUTION_OUTPUT_DISPLAY_ID),
+@@ -2017,6 +2044,7 @@ enum msg_hash_enums
+    MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_VIDEO_SHADER_NUM_PASSES,
+    MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_DEFAULT_CORE,
+    MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LABEL_DISPLAY_MODE,
++   MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON,
+    MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE,
+    MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE,
+    MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON_THUMBNAIL_MODE,
+@@ -2149,6 +2177,8 @@ enum msg_hash_enums
+    MENU_ENUM_LABEL_DEFERRED_SUBSYSTEM_SETTINGS_LIST,
+    MENU_ENUM_LABEL_DEFERRED_NETWORK_HOSTING_SETTINGS_LIST,
+    MENU_ENUM_LABEL_DEFERRED_NETWORK_SETTINGS_LIST,
++   MENU_ENUM_LABEL_DEFERRED_NETCFG_SETTINGS_LIST,
++   MENU_ENUM_LABEL_DEFERRED_DATETIME_SETTINGS_LIST,
+    MENU_ENUM_LABEL_DEFERRED_NETPLAY_LOBBY_FILTERS_LIST,
+    MENU_ENUM_LABEL_DEFERRED_NETPLAY_LAN_SCAN_SETTINGS_LIST,
+    MENU_ENUM_LABEL_DEFERRED_LAKKA_SERVICES_LIST,
+@@ -3064,6 +3094,8 @@ enum msg_hash_enums
+    MENU_LABEL(SHOW_WIMP),
+    MENU_LBL_H(QUIT_RETROARCH),
+    MENU_LABEL(RESTART_RETROARCH),
++   MENU_LABEL(OD_COMMANDER),
++   MENU_LABEL(RUMBLE_TEST),
+    MENU_LABEL(SHUTDOWN),
+    MENU_LABEL(REBOOT),
+    MENU_LABEL(DISK_IMAGE_APPEND),
+@@ -3327,6 +3359,7 @@ enum msg_hash_enums
+    MSG_PLAYLIST_MANAGER_CORES_RESET,
+ 
+    MENU_LABEL(PLAYLIST_MANAGER_LABEL_DISPLAY_MODE),
++   MENU_LABEL(PLAYLIST_MANAGER_ICON),
+ 
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE_DEFAULT,
+    MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE_REMOVE_PARENS,
+@@ -3417,6 +3450,8 @@ enum msg_hash_enums
+    MENU_LABEL(RESUME_CONTENT),
+ 
+    MENU_LABEL(DELETE_ENTRY),
++   MENU_LABEL(DELETE_SCREENSHOT),
++   MENU_LABEL(VIEW_SCREENSHOT),
+    MENU_LABEL(RENAME_ENTRY),
+ 
+    MENU_LABEL(TAKE_SCREENSHOT),
