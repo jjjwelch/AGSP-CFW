@@ -1,0 +1,96 @@
+From fb91a89319809675aa7fcf022b649e748fae595e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 22:43:35 -0500
+Subject: [PATCH 2/2] recovered text, message IDs and default settings (source)
+
+---
+ config.def.h | 26 +++++++++++++-------------
+ 1 file changed, 13 insertions(+), 13 deletions(-)
+
+diff --git a/config.def.h b/config.def.h
+index a2f36da..b9be094 100644
+--- a/config.def.h
++++ b/config.def.h
+@@ -1081,12 +1081,12 @@
+ #define DEFAULT_AUDIO_ENABLE true
+ 
+ /* Enable menu audio sounds. */
+-#define DEFAULT_AUDIO_ENABLE_MENU false
+-#define DEFAULT_AUDIO_ENABLE_MENU_OK false
+-#define DEFAULT_AUDIO_ENABLE_MENU_CANCEL false
+-#define DEFAULT_AUDIO_ENABLE_MENU_NOTICE false
++#define DEFAULT_AUDIO_ENABLE_MENU true
++#define DEFAULT_AUDIO_ENABLE_MENU_OK true
++#define DEFAULT_AUDIO_ENABLE_MENU_CANCEL true
++#define DEFAULT_AUDIO_ENABLE_MENU_NOTICE true
+ #define DEFAULT_AUDIO_ENABLE_MENU_BGM    false
+-#define DEFAULT_AUDIO_ENABLE_MENU_SCROLL false
++#define DEFAULT_AUDIO_ENABLE_MENU_SCROLL true
+ 
+ #ifdef HAVE_GFX_WIDGETS
+ #define DEFAULT_MENU_ENABLE_WIDGETS true
+@@ -1337,11 +1337,11 @@
+ #define DEFAULT_NETPLAY_FADE_CHAT true
+ 
+ /* Netplay chat colors */
+-#define DEFAULT_NETPLAY_CHAT_COLOR_NAME 0x008000
++#define DEFAULT_NETPLAY_CHAT_COLOR_NAME 0x00FF00
+ #define DEFAULT_NETPLAY_CHAT_COLOR_MSG 0xFFFFFF
+ 
+ /* Allow players to pause */
+-#define DEFAULT_NETPLAY_ALLOW_PAUSING false
++#define DEFAULT_NETPLAY_ALLOW_PAUSING true
+ 
+ /* Allow connections in slave mode */
+ #define DEFAULT_NETPLAY_ALLOW_SLAVES true
+@@ -1437,7 +1437,7 @@
+ #if defined(WINAPI_FAMILY) && WINAPI_FAMILY == WINAPI_FAMILY_PHONE_APP
+ #define DEFAULT_SAVESTATE_FILE_COMPRESSION false
+ #else
+-#define DEFAULT_SAVESTATE_FILE_COMPRESSION true
++#define DEFAULT_SAVESTATE_FILE_COMPRESSION false
+ #endif
+ 
+ /* Slowmotion ratio. */
+@@ -1508,7 +1508,7 @@
+ #define DEFAULT_PLAYLIST_SHOW_INLINE_CORE_NAME PLAYLIST_INLINE_CORE_DISPLAY_HIST_FAV
+ 
+ /* Specifies which runtime record to use on playlist sublabels */
+-#define DEFAULT_PLAYLIST_SUBLABEL_RUNTIME_TYPE PLAYLIST_RUNTIME_PER_CORE
++#define DEFAULT_PLAYLIST_SUBLABEL_RUNTIME_TYPE PLAYLIST_RUNTIME_AGGREGATE
+ 
+ /* Specifies time/date display format for runtime 'last played' data */
+ #define DEFAULT_PLAYLIST_SUBLABEL_LAST_PLAYED_STYLE PLAYLIST_LAST_PLAYED_STYLE_YMD_HM
+@@ -1645,7 +1645,7 @@
+ #define DEFAULT_INPUT_MAX_USERS 8
+ #endif
+ 
+-#define DEFAULT_INPUT_BIND_TIMEOUT 3
++#define DEFAULT_INPUT_BIND_TIMEOUT 5
+ #if defined(ANDROID)
+ #define DEFAULT_INPUT_BIND_HOLD 1
+ #else
+@@ -1672,7 +1672,7 @@
+ #else
+ #define DEFAULT_MENU_TIMEDATE_ENABLE true
+ #endif
+-#define DEFAULT_MENU_TIMEDATE_STYLE          MENU_TIMEDATE_STYLE_DDMM_HM
++#define DEFAULT_MENU_TIMEDATE_STYLE          MENU_TIMEDATE_STYLE_MDYYYY_HM_AMPM
+ #define DEFAULT_MENU_TIMEDATE_DATE_SEPARATOR MENU_TIMEDATE_DATE_SEPARATOR_HYPHEN
+ #define DEFAULT_MENU_REMEMBER_SELECTION      MENU_REMEMBER_SELECTION_ALWAYS
+ #define DEFAULT_MENU_STARTUP_PAGE            MENU_STARTUP_PAGE_MAIN_MENU
+@@ -1702,12 +1702,12 @@
+  * default */
+ #define DEFAULT_CONTENT_RUNTIME_LOG false
+ #else
+-#define DEFAULT_CONTENT_RUNTIME_LOG true
++#define DEFAULT_CONTENT_RUNTIME_LOG false
+ #endif
+ 
+ /* Keep track of how long each content has been running
+  * for over time (ignores core) */
+-#define DEFAULT_CONTENT_RUNTIME_LOG_AGGREGATE false
++#define DEFAULT_CONTENT_RUNTIME_LOG_AGGREGATE true
+ 
+ #define DEFAULT_UI_MENUBAR_ENABLE true
+ 
