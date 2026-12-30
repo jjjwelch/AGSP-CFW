@@ -1,0 +1,21 @@
+#!/bin/sh
+# Kernel settings for smooth play. All of them are plain /proc and /sys writes; a missing one is skipped.
+[ "$1" = start ] || exit 0
+put() { [ -w "$2" ] && echo "$1" > "$2" 2>/dev/null; }
+
+# Kernel messages go to a 115200 baud serial port with interrupts held off (~7 ms per line), which shows up as
+# stutter when a Wi-Fi/Bluetooth driver is chatty. Keep them in the kernel log (dmesg) only; panics still print.
+put "1 4 1 7" /proc/sys/kernel/printk
+
+# The console has no shutdown: the power button just cuts the power. Write saves/settings out within ~2.5 s
+# (default: 30 s), in small batches so the SD card never blocks a game for long.
+put 100 /proc/sys/vm/dirty_writeback_centisecs
+put 150 /proc/sys/vm/dirty_expire_centisecs
+put 4194304 /proc/sys/vm/dirty_background_bytes
+put 16777216 /proc/sys/vm/dirty_bytes
+
+# The device tree has a single CPU speed, so a scaling governor only burns timer interrupts re-deciding it.
+for c in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+    case "$(cat $c/scaling_available_governors 2>/dev/null)" in *performance*) put performance $c/scaling_governor;; esac
+done
+exit 0

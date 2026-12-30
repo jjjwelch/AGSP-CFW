@@ -1,0 +1,35 @@
+# Dead files: nothing in the firmware starts or refers to them (checked by name across /etc, /usr/bin, /sbin, udev rules).
+# syslogd/klogd only filled RAM with a log nobody reads ("dmesg" still works without them)
+etc/init.d/S01logging
+# launchers of the stock Atari UI, which is long gone
+etc/init.d/_S49launcher.bak
+etc/init.d/_S49launcher.stock
+# input-event-daemon itself is not installed
+etc/init.d/S99input-event-daemon
+etc/input-event-daemon.conf
+usr/bin/input-event-daemon.sh
+usr/bin/gbx75_volctrl.sh
+usr/bin/gbx75_volctrl_back.sh
+usr/bin/gbx75_volctrlbak.sh
+usr/bin/volctrl.sh
+# Rockchip SDK demo / bring-up scripts (gstreamer, wayland, glmark are not installed)
+usr/bin/av_config.sh
+usr/bin/av_helper.sh
+usr/bin/develop-init.sh
+usr/bin/drm-hotplug.sh
+usr/bin/glmarktest.sh
+usr/bin/gstaudiotest.sh
+usr/bin/gstmp3play.sh
+usr/bin/gstmp4play.sh
+usr/bin/gstvideoplay.sh
+usr/bin/gstvideotest.sh
+usr/bin/gstwavplay.sh
+usr/bin/mp3play.sh
+usr/bin/resize-helper
+usr/bin/spk-init-logo.sh
+usr/bin/spk-init.sh
+usr/bin/waylandtest.sh
+# Python script; there is no Python
+usr/bin/retroarch-cg2glsl
+# text sources of the udev hardware database; udev only reads a compiled hwdb.bin, which was never there
+etc/udev/hwdb.d

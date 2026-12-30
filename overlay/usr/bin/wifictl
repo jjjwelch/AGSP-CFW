@@ -1,0 +1,94 @@
+#!/bin/sh
+# Wi-Fi helper used by RetroArch's Wi-Fi menu (and wifi-up.sh).
+#   wifictl start | radio on|off | current | list | connect SSID [PASS] | disconnect SSID
+W=/mnt/sdcard/retroarch/wifi
+CONF=$W/wpa.conf
+IF=wlan0
+CLI="wpa_cli -p /var/run/wpa_supplicant -i $IF"
+L=/dev/null
+log() { :; }
+hex() { printf %s "$1" | od -An -tx1 | tr -d ' \n'; }
+
+start() {
+    [ -d /sys/class/net/$IF ] || return 1
+    mkdir -p $W /var/run/wpa_supplicant
+    [ -f $CONF ] || printf 'ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\ncountry=US\n' > $CONF
+    ifconfig $IF up
+    if ! pidof wpa_supplicant >/dev/null 2>&1; then
+        wpa_supplicant -B -i $IF -c $CONF -D nl80211
+        log "wpa_supplicant started"
+    fi
+    n=0; while [ $n -lt 10 ]; do $CLI ping 2>/dev/null | grep -q PONG && break; sleep 1; n=$((n+1)); done
+}
+state() { $CLI status 2>/dev/null | sed -n 's/^wpa_state=//p'; }
+cur()   { [ "$(state)" = COMPLETED ] && $CLI status 2>/dev/null | sed -n 's/^ssid=//p'; }
+dhcp()  {
+    for p in $(ps | awk '/[u]dhcpc/ && /-i wlan0/ {print $1}'); do kill $p 2>/dev/null; done
+    udhcpc -b -i $IF -t 10 -T 3 -S >>$L 2>&1
+}
+saved() {  # is $1 in the config?
+    h=$(hex "$1")
+    $CLI list_networks 2>/dev/null | awk -F'\t' -v s="$1" 'NR>1 && $2==s {f=1} END{exit !f}'
+}
+netid() { $CLI list_networks 2>/dev/null | awk -F'\t' -v s="$1" 'NR>1 && $2==s {print $1; exit}'; }
+
+case "$1" in
+start|radio)
+    if [ "$1" = radio ] && [ "$2" = off ]; then
+        killall wpa_supplicant 2>/dev/null
+        for p in $(ps | awk '/[u]dhcpc/ && /-i wlan0/ {print $1}'); do kill $p 2>/dev/null; done
+        ifconfig $IF down; exit 0
+    fi
+    start ;;
+current)
+    cur ;;
+list)
+    start
+    $CLI scan >/dev/null 2>&1; sleep 4
+    now=$(cur)
+    $CLI scan_results 2>/dev/null | awk -F'\t' 'NR>1 && $5!="" && !s[$5]++ {print $3 "\t" $5}' | sort -t'	' -k1,1nr | while IFS='	' read sig ssid; do
+        c=" "; [ "$ssid" = "$now" ] && c="*"
+        v=0; saved "$ssid" && v=1
+        printf '%s\t%s\t%s\n' "$c" "$v" "$ssid"
+    done ;;
+connect)
+    ssid=$2; pass=$3
+    start
+    id=$(netid "$ssid")
+    if [ -n "$pass" ]; then
+        log "new passphrase for $ssid (${#pass} chars)"
+        [ -n "$id" ] && { $CLI remove_network $id >/dev/null; $CLI save_config >/dev/null; }
+        case "$pass$ssid" in *'"'*|*'\'*) log "quote/backslash in ssid or passphrase not supported"; exit 1;; esac
+        if [ ${#pass} -lt 8 ] || [ ${#pass} -gt 63 ]; then log "passphrase must be 8-63 characters"; exit 1; fi
+        printf '\nnetwork={\n\tssid=%s\n\tpsk="%s"\n\tkey_mgmt=WPA-PSK SAE\n\tieee80211w=1\n}\n' "$(hex "$ssid")" "$pass" >> $CONF
+        log "reconfigure: $($CLI reconfigure 2>&1)"
+        sleep 1
+        id=$(netid "$ssid")
+        [ -n "$id" ] || { log "network not added; list: $($CLI list_networks 2>&1 | tr '\n' ';')"; exit 1; }
+    elif [ -z "$id" ]; then
+        id=$($CLI add_network | tail -1)       # open network
+        $CLI set_network $id ssid $(hex "$ssid") >/dev/null
+        $CLI set_network $id key_mgmt NONE >/dev/null
+    fi
+    $CLI enable_network $id >/dev/null
+    $CLI select_network $id >/dev/null
+    n=0
+    while [ $n -lt 25 ]; do
+        [ "$(cur)" = "$ssid" ] && break
+        sleep 1; n=$((n+1))
+    done
+    if [ "$(cur)" != "$ssid" ]; then
+        log "could not join $ssid"; $CLI remove_network $id >/dev/null; $CLI save_config >/dev/null; exit 1
+    fi
+    $CLI save_config >/dev/null
+    log "joined $ssid"
+    dhcp
+    touch /mnt/sdcard/retroarch/net/synctime 2>/dev/null
+    exit 0 ;;
+disconnect)
+    id=$(netid "$2")
+    [ -n "$id" ] && $CLI remove_network $id >/dev/null && $CLI save_config >/dev/null
+    $CLI disconnect >/dev/null 2>&1
+    log "forgot $2"; exit 0 ;;
+*) echo "usage: wifictl start|radio on|off|current|list|connect|disconnect" >&2; exit 2 ;;
+esac
