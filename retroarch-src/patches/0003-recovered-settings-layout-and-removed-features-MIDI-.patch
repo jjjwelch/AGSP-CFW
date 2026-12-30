@@ -1,0 +1,886 @@
+From 8e9d306a53b6bfcef62e5d054c204d8cd56c6df5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 22:49:45 -0500
+Subject: [PATCH 3/3] recovered settings layout and removed features (MIDI,
+ rotation, sensors, refresh-rate switching)
+
+---
+ Makefile.common          |   4 +-
+ config.def.h             |  17 +++--
+ configuration.c          |  39 ++---------
+ configuration.h          |  16 +----
+ gfx/video_driver.c       |   7 +-
+ gfx/video_shader_parse.c |   4 +-
+ input/input_driver.c     |  13 +---
+ menu/menu_displaylist.c  |   4 ++
+ menu/menu_driver.c       |   2 +-
+ menu/menu_setting.c      | 145 +++------------------------------------
+ retroarch.c              |  14 +++-
+ runloop.c                |  11 ++-
+ 12 files changed, 60 insertions(+), 216 deletions(-)
+
+diff --git a/Makefile.common b/Makefile.common
+index cbcc424..f5cd919 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -873,7 +873,9 @@ ifeq ($(HAVE_ALSA), 1)
+    ifneq ($(HAVE_HAKCHI), 1)
+       ifneq ($(HAVE_SEGAM), 1)
+          ifneq ($(DINGUX), 1)
+-            OBJ += midi/drivers/alsa_midi.o
++            ifeq ($(HAVE_MIDI), 1)
++               OBJ += midi/drivers/alsa_midi.o
++            endif
+          endif
+       endif
+    endif
+diff --git a/config.def.h b/config.def.h
+index b9be094..bbdabfe 100644
+--- a/config.def.h
++++ b/config.def.h
+@@ -849,6 +849,7 @@
+ #define DEFAULT_XMB_ALPHA_FACTOR                   90
+ 
+ #define DEFAULT_MENU_FONT_COLOR_RED 255
++#define DEFAULT_MENU_FONT_COLOR_PRESET 0
+ #define DEFAULT_MENU_FONT_COLOR_GREEN 255
+ #define DEFAULT_MENU_FONT_COLOR_BLUE 255
+ #ifdef HAVE_ODROIDGO2
+@@ -1337,11 +1338,13 @@
+ #define DEFAULT_NETPLAY_FADE_CHAT true
+ 
+ /* Netplay chat colors */
+-#define DEFAULT_NETPLAY_CHAT_COLOR_NAME 0x00FF00
++#define DEFAULT_NETPLAY_CHAT_COLOR_NAME 0x008000
+ #define DEFAULT_NETPLAY_CHAT_COLOR_MSG 0xFFFFFF
++#define DEFAULT_NETPLAY_CHAT_COLOR_NAME_PRESET 8
++#define DEFAULT_NETPLAY_CHAT_COLOR_MSG_PRESET 0
+ 
+ /* Allow players to pause */
+-#define DEFAULT_NETPLAY_ALLOW_PAUSING true
++#define DEFAULT_NETPLAY_ALLOW_PAUSING false
+ 
+ /* Allow connections in slave mode */
+ #define DEFAULT_NETPLAY_ALLOW_SLAVES true
+@@ -1437,7 +1440,7 @@
+ #if defined(WINAPI_FAMILY) && WINAPI_FAMILY == WINAPI_FAMILY_PHONE_APP
+ #define DEFAULT_SAVESTATE_FILE_COMPRESSION false
+ #else
+-#define DEFAULT_SAVESTATE_FILE_COMPRESSION false
++#define DEFAULT_SAVESTATE_FILE_COMPRESSION true
+ #endif
+ 
+ /* Slowmotion ratio. */
+@@ -1508,7 +1511,7 @@
+ #define DEFAULT_PLAYLIST_SHOW_INLINE_CORE_NAME PLAYLIST_INLINE_CORE_DISPLAY_HIST_FAV
+ 
+ /* Specifies which runtime record to use on playlist sublabels */
+-#define DEFAULT_PLAYLIST_SUBLABEL_RUNTIME_TYPE PLAYLIST_RUNTIME_AGGREGATE
++#define DEFAULT_PLAYLIST_SUBLABEL_RUNTIME_TYPE PLAYLIST_RUNTIME_PER_CORE
+ 
+ /* Specifies time/date display format for runtime 'last played' data */
+ #define DEFAULT_PLAYLIST_SUBLABEL_LAST_PLAYED_STYLE PLAYLIST_LAST_PLAYED_STYLE_YMD_HM
+@@ -1645,7 +1648,7 @@
+ #define DEFAULT_INPUT_MAX_USERS 8
+ #endif
+ 
+-#define DEFAULT_INPUT_BIND_TIMEOUT 5
++#define DEFAULT_INPUT_BIND_TIMEOUT 3
+ #if defined(ANDROID)
+ #define DEFAULT_INPUT_BIND_HOLD 1
+ #else
+@@ -1702,12 +1705,12 @@
+  * default */
+ #define DEFAULT_CONTENT_RUNTIME_LOG false
+ #else
+-#define DEFAULT_CONTENT_RUNTIME_LOG false
++#define DEFAULT_CONTENT_RUNTIME_LOG true
+ #endif
+ 
+ /* Keep track of how long each content has been running
+  * for over time (ignores core) */
+-#define DEFAULT_CONTENT_RUNTIME_LOG_AGGREGATE true
++#define DEFAULT_CONTENT_RUNTIME_LOG_AGGREGATE false
+ 
+ #define DEFAULT_UI_MENUBAR_ENABLE true
+ 
+diff --git a/configuration.c b/configuration.c
+index 0ec2ee4..45e5f1b 100644
+--- a/configuration.c
++++ b/configuration.c
+@@ -1463,6 +1463,7 @@ const char *config_get_default_menu(void)
+    return "null";
+ }
+ 
++#ifdef HAVE_MIDI
+ const char *config_get_default_midi(void)
+ {
+    enum midi_driver_enum default_driver = MIDI_DEFAULT_DRIVER;
+@@ -1486,6 +1487,7 @@ const char *config_get_midi_driver_options(void)
+ {
+    return char_list_new_special(STRING_LIST_MIDI_DRIVERS, NULL);
+ }
++#endif
+ 
+ #ifdef HAVE_LAKKA
+ void config_set_timezone(char *timezone)
+@@ -1554,9 +1556,6 @@ static struct config_array_setting *populate_settings_array(
+    SETTING_ARRAY("microphone_driver",            settings->arrays.microphone_driver, false, NULL, true);
+    SETTING_ARRAY("microphone_resampler",         settings->arrays.microphone_resampler, false, NULL, true);
+ #endif
+-   SETTING_ARRAY("midi_driver",                  settings->arrays.midi_driver, false, NULL, true);
+-   SETTING_ARRAY("midi_input",                   settings->arrays.midi_input, true, DEFAULT_MIDI_INPUT, true);
+-   SETTING_ARRAY("midi_output",                  settings->arrays.midi_output, true, DEFAULT_MIDI_OUTPUT, true);
+ 
+    SETTING_ARRAY("video_driver",                 settings->arrays.video_driver, false, NULL, true);
+    SETTING_ARRAY("video_context_driver",         settings->arrays.video_context_driver, false, NULL, true);
+@@ -2190,7 +2189,6 @@ static struct config_bool_setting *populate_settings_bool(
+ #if defined(HAVE_DINPUT) || defined(HAVE_WINRAWINPUT)
+    SETTING_BOOL("input_nowinkey_enable",         &settings->bools.input_nowinkey_enable, true, false, false);
+ #endif
+-   SETTING_BOOL("input_sensors_enable",          &settings->bools.input_sensors_enable, true, DEFAULT_INPUT_SENSORS_ENABLE, false);
+    SETTING_BOOL("vibrate_on_keypress",           &settings->bools.vibrate_on_keypress, true, DEFAULT_VIBRATE_ON_KEYPRESS, false);
+    SETTING_BOOL("enable_device_vibration",       &settings->bools.enable_device_vibration, true, DEFAULT_ENABLE_DEVICE_VIBRATION, false);
+    SETTING_BOOL("sustained_performance_mode",    &settings->bools.sustained_performance_mode, true, DEFAULT_SUSTAINED_PERFORMANCE_MODE, false);
+@@ -2345,7 +2343,6 @@ static struct config_float_setting *populate_settings_float(
+    SETTING_FLOAT("video_viewport_bias_portrait_y", &settings->floats.video_vp_bias_portrait_y, true, DEFAULT_VIEWPORT_BIAS_PORTRAIT_Y, false);
+ #endif
+    SETTING_FLOAT("video_refresh_rate",           &settings->floats.video_refresh_rate, true, DEFAULT_REFRESH_RATE, false);
+-   SETTING_FLOAT("video_autoswitch_pal_threshold", &settings->floats.video_autoswitch_pal_threshold, true, DEFAULT_AUTOSWITCH_PAL_THRESHOLD, false);
+    SETTING_FLOAT("crt_video_refresh_rate",       &settings->floats.crt_video_refresh_rate, true, DEFAULT_CRT_REFRESH_RATE, false);
+    SETTING_FLOAT("video_message_pos_x",          &settings->floats.video_msg_pos_x, true, DEFAULT_MESSAGE_POS_OFFSET_X, false);
+    SETTING_FLOAT("video_message_pos_y",          &settings->floats.video_msg_pos_y, true, DEFAULT_MESSAGE_POS_OFFSET_Y, false);
+@@ -2358,8 +2355,6 @@ static struct config_float_setting *populate_settings_float(
+    SETTING_FLOAT("input_axis_threshold",         &settings->floats.input_axis_threshold,     true, DEFAULT_AXIS_THRESHOLD, false);
+    SETTING_FLOAT("input_analog_deadzone",        &settings->floats.input_analog_deadzone,    true, DEFAULT_ANALOG_DEADZONE, false);
+    SETTING_FLOAT("input_analog_sensitivity",     &settings->floats.input_analog_sensitivity, true, DEFAULT_ANALOG_SENSITIVITY, false);
+-   SETTING_FLOAT("input_sensor_accelerometer_sensitivity",&settings->floats.input_sensor_accelerometer_sensitivity, true, DEFAULT_SENSOR_ACCELEROMETER_SENSITIVITY, false);
+-   SETTING_FLOAT("input_sensor_gyroscope_sensitivity",    &settings->floats.input_sensor_gyroscope_sensitivity, true, DEFAULT_SENSOR_GYROSCOPE_SENSITIVITY, false);
+ #ifdef HAVE_OVERLAY
+    SETTING_FLOAT("input_overlay_opacity",                 &settings->floats.input_overlay_opacity, true, DEFAULT_INPUT_OVERLAY_OPACITY, false);
+    SETTING_FLOAT("input_osk_overlay_opacity",             &settings->floats.input_osk_overlay_opacity, true, DEFAULT_INPUT_OVERLAY_OPACITY, false);
+@@ -2453,6 +2448,7 @@ static struct config_uint_setting *populate_settings_uint(
+    SETTING_UINT("xmb_theme",                     &settings->uints.menu_xmb_theme, true, DEFAULT_XMB_ICON_THEME, false);
+    SETTING_UINT("xmb_menu_color_theme",          &settings->uints.menu_xmb_color_theme, true, DEFAULT_XMB_THEME, false);
+    SETTING_UINT("menu_shader_pipeline",          &settings->uints.menu_xmb_shader_pipeline, true, DEFAULT_MENU_SHADER_PIPELINE, false);
++   SETTING_UINT("menu_font_color_preset",        &settings->uints.menu_font_color_preset, true, DEFAULT_MENU_FONT_COLOR_PRESET, false);
+    SETTING_UINT("menu_font_color_red",           &settings->uints.menu_font_color_red, true, DEFAULT_MENU_FONT_COLOR_RED, false);
+    SETTING_UINT("menu_font_color_green",         &settings->uints.menu_font_color_green, true, DEFAULT_MENU_FONT_COLOR_GREEN, false);
+    SETTING_UINT("menu_font_color_blue",          &settings->uints.menu_font_color_blue, true, DEFAULT_MENU_FONT_COLOR_BLUE, false);
+@@ -2475,7 +2471,6 @@ static struct config_uint_setting *populate_settings_uint(
+    SETTING_UINT("audio_latency",                 &settings->uints.audio_latency, false, 0 /* TODO */, false);
+    SETTING_UINT("audio_resampler_quality",       &settings->uints.audio_resampler_quality, true, DEFAULT_AUDIO_RESAMPLER_QUALITY_LEVEL, false);
+    SETTING_UINT("audio_block_frames",            &settings->uints.audio_block_frames, true, 0, false);
+-   SETTING_UINT("midi_volume",                   &settings->uints.midi_volume, true, DEFAULT_MIDI_VOLUME, false);
+ 
+ #ifdef HAVE_WASAPI
+    SETTING_UINT("audio_wasapi_sh_buffer_length",  &settings->uints.audio_wasapi_sh_buffer_length, true, DEFAULT_WASAPI_SH_BUFFER_LENGTH, false);
+@@ -2498,7 +2493,6 @@ static struct config_uint_setting *populate_settings_uint(
+    SETTING_UINT("custom_viewport_x",             (unsigned*)&settings->video_vp_custom.x, false, 0 /* TODO */, false);
+    SETTING_UINT("custom_viewport_y",             (unsigned*)&settings->video_vp_custom.y, false, 0 /* TODO */, false);
+    SETTING_UINT("aspect_ratio_index",            &settings->uints.video_aspect_ratio_idx, true, DEFAULT_ASPECT_RATIO_IDX, false);
+-   SETTING_UINT("video_autoswitch_refresh_rate", &settings->uints.video_autoswitch_refresh_rate, true, DEFAULT_AUTOSWITCH_REFRESH_RATE, false);
+    SETTING_UINT("video_monitor_index",           &settings->uints.video_monitor_index, true, DEFAULT_MONITOR_INDEX, false);
+    SETTING_UINT("video_windowed_position_x",     &settings->uints.window_position_x,    true, 0, false);
+    SETTING_UINT("video_windowed_position_y",     &settings->uints.window_position_y,    true, 0, false);
+@@ -2530,8 +2524,6 @@ static struct config_uint_setting *populate_settings_uint(
+    SETTING_UINT("video_bfi_dark_frames",         &settings->uints.video_bfi_dark_frames, true, DEFAULT_BFI_DARK_FRAMES, false);
+    SETTING_UINT("video_shader_subframes",        &settings->uints.video_shader_subframes, true, DEFAULT_SHADER_SUBFRAMES, false);
+    SETTING_UINT("video_swap_interval",           &settings->uints.video_swap_interval, true, DEFAULT_SWAP_INTERVAL, false);
+-   SETTING_UINT("video_rotation",                &settings->uints.video_rotation, true, ORIENTATION_NORMAL, false);
+-   SETTING_UINT("screen_orientation",            &settings->uints.screen_orientation, true, ORIENTATION_NORMAL, false);
+    SETTING_UINT("video_msg_bgcolor_red",         &settings->uints.video_msg_bgcolor_red, true, DEFAULT_MESSAGE_BGCOLOR_RED, false);
+    SETTING_UINT("video_msg_bgcolor_green",       &settings->uints.video_msg_bgcolor_green, true, DEFAULT_MESSAGE_BGCOLOR_GREEN, false);
+    SETTING_UINT("video_msg_bgcolor_blue",        &settings->uints.video_msg_bgcolor_blue, true, DEFAULT_MESSAGE_BGCOLOR_BLUE, false);
+@@ -2562,7 +2554,6 @@ static struct config_uint_setting *populate_settings_uint(
+ #ifdef GEKKO
+    SETTING_UINT("input_mouse_scale",             &settings->uints.input_mouse_scale, true, DEFAULT_MOUSE_SCALE, false);
+ #endif
+-   SETTING_UINT("input_touch_scale",             &settings->uints.input_touch_scale, true, DEFAULT_TOUCH_SCALE, false);
+    SETTING_UINT("input_rumble_gain",             &settings->uints.input_rumble_gain, true, DEFAULT_RUMBLE_GAIN, false);
+    SETTING_UINT("input_auto_game_focus",         &settings->uints.input_auto_game_focus, true, DEFAULT_INPUT_AUTO_GAME_FOCUS, false);
+ #ifdef ANDROID
+@@ -2601,6 +2592,8 @@ static struct config_uint_setting *populate_settings_uint(
+    SETTING_UINT("netplay_max_ping",                   &settings->uints.netplay_max_ping, true, DEFAULT_NETPLAY_MAX_PING, false);
+    SETTING_UINT("netplay_chat_color_name",            &settings->uints.netplay_chat_color_name, true, DEFAULT_NETPLAY_CHAT_COLOR_NAME, false);
+    SETTING_UINT("netplay_chat_color_msg",             &settings->uints.netplay_chat_color_msg, true, DEFAULT_NETPLAY_CHAT_COLOR_MSG, false);
++   SETTING_UINT("netplay_chat_color_name_preset",     &settings->uints.netplay_chat_color_name_preset, true, DEFAULT_NETPLAY_CHAT_COLOR_NAME_PRESET, false);
++   SETTING_UINT("netplay_chat_color_msg_preset",      &settings->uints.netplay_chat_color_msg_preset, true, DEFAULT_NETPLAY_CHAT_COLOR_MSG_PRESET, false);
+    SETTING_UINT("netplay_input_latency_frames_min",   &settings->uints.netplay_input_latency_frames_min, true, 0, false);
+    SETTING_UINT("netplay_input_latency_frames_range", &settings->uints.netplay_input_latency_frames_range, true, 0, false);
+    SETTING_UINT("netplay_share_digital",              &settings->uints.netplay_share_digital, true, DEFAULT_NETPLAY_SHARE_DIGITAL, false);
+@@ -2831,7 +2824,6 @@ void config_set_defaults(void *data)
+    const char *def_cloudsync        = config_get_default_cloudsync();
+    const char *def_location         = config_get_default_location();
+    const char *def_record           = config_get_default_record();
+-   const char *def_midi             = config_get_default_midi();
+    const char *def_mitm             = DEFAULT_NETPLAY_MITM_SERVER;
+    struct video_viewport *custom_vp = &settings->video_vp_custom;
+    struct config_float_setting      *float_settings = populate_settings_float (settings, &float_settings_size);
+@@ -2953,10 +2945,6 @@ void config_set_defaults(void *data)
+       configuration_set_string(settings,
+             settings->arrays.record_driver,
+             def_record);
+-   if (def_midi)
+-      configuration_set_string(settings,
+-            settings->arrays.midi_driver,
+-            def_midi);
+    if (def_mitm)
+       configuration_set_string(settings,
+             settings->arrays.netplay_mitm_server,
+@@ -3027,13 +3015,6 @@ void config_set_defaults(void *data)
+    settings->uints.microphone_latency         = g_defaults.settings_in_latency;
+ #endif
+ 
+-   configuration_set_string(settings,
+-         settings->arrays.midi_input,
+-         DEFAULT_MIDI_INPUT);
+-   configuration_set_string(settings,
+-         settings->arrays.midi_output,
+-         DEFAULT_MIDI_OUTPUT);
+-
+ #ifdef HAVE_LAKKA
+    configuration_set_bool(settings,
+          settings->bools.ssh_enable, filestream_exists(LAKKA_SSH_PATH));
+@@ -4150,16 +4131,6 @@ static bool config_load_file(global_t *global,
+    }
+ #endif
+ 
+-   /* MIDI fallback for old OFF-string */
+-   if (string_is_equal(settings->arrays.midi_input, "Off"))
+-      configuration_set_string(settings,
+-            settings->arrays.midi_input,
+-            DEFAULT_MIDI_INPUT);
+-   if (string_is_equal(settings->arrays.midi_output, "Off"))
+-      configuration_set_string(settings,
+-            settings->arrays.midi_output,
+-            DEFAULT_MIDI_OUTPUT);
+-
+    /* Built-in playlist default legacy path migration */
+    {
+       const char *path_config = path_get(RARCH_PATH_CONFIG);
+diff --git a/configuration.h b/configuration.h
+index 81b30e8..7791145 100644
+--- a/configuration.h
++++ b/configuration.h
+@@ -212,7 +212,6 @@ typedef struct settings
+ #ifdef GEKKO
+       unsigned input_mouse_scale;
+ #endif
+-      unsigned input_touch_scale;
+       unsigned input_hotkey_block_delay;
+       unsigned input_quit_gamepad_combo;
+       unsigned input_menu_toggle_gamepad_combo;
+@@ -227,6 +226,8 @@ typedef struct settings
+       unsigned netplay_max_ping;
+       unsigned netplay_chat_color_name;
+       unsigned netplay_chat_color_msg;
++      unsigned netplay_chat_color_name_preset; /* 0 = custom, else menu font colour list entry */
++      unsigned netplay_chat_color_msg_preset;
+       unsigned netplay_input_latency_frames_min;
+       unsigned netplay_input_latency_frames_range;
+       unsigned netplay_share_digital;
+@@ -262,8 +263,6 @@ typedef struct settings
+       unsigned video_frame_delay;
+       unsigned video_viwidth;
+       unsigned video_aspect_ratio_idx;
+-      unsigned video_rotation;
+-      unsigned screen_orientation;
+       unsigned video_msg_bgcolor_red;
+       unsigned video_msg_bgcolor_green;
+       unsigned video_msg_bgcolor_blue;
+@@ -316,6 +315,7 @@ typedef struct settings
+       unsigned menu_ozone_color_theme;
+       unsigned menu_ozone_header_separator;
+       unsigned menu_ozone_font_scale;
++      unsigned menu_font_color_preset;
+       unsigned menu_font_color_red;
+       unsigned menu_font_color_green;
+       unsigned menu_font_color_blue;
+@@ -356,8 +356,6 @@ typedef struct settings
+ #endif
+ 
+       unsigned run_ahead_frames;
+-
+-      unsigned midi_volume;
+       unsigned streaming_mode;
+ 
+       unsigned window_position_x;
+@@ -378,7 +376,6 @@ typedef struct settings
+       unsigned video_black_frame_insertion;
+       unsigned video_bfi_dark_frames;
+       unsigned video_shader_subframes;
+-      unsigned video_autoswitch_refresh_rate;
+       unsigned quit_on_close_content;
+ 
+ #ifdef HAVE_LAKKA
+@@ -406,7 +403,6 @@ typedef struct settings
+       float video_vp_bias_portrait_y;
+ #endif
+       float video_refresh_rate;
+-      float video_autoswitch_pal_threshold;
+       float crt_video_refresh_rate;
+       float video_font_size;
+       float video_msg_pos_x;
+@@ -471,8 +467,6 @@ typedef struct settings
+       float input_analog_deadzone;
+       float input_axis_threshold;
+       float input_analog_sensitivity;
+-      float input_sensor_accelerometer_sensitivity;
+-      float input_sensor_gyroscope_sensitivity;
+ #ifdef _3DS
+       float bottom_font_scale;
+ #endif
+@@ -499,9 +493,6 @@ typedef struct settings
+       char audio_resampler[32];
+       char input_driver[32];
+       char input_joypad_driver[32];
+-      char midi_driver[32];
+-      char midi_input[32];
+-      char midi_output[32];
+ #ifdef HAVE_LAKKA
+       char cpu_main_gov[32];
+       char cpu_menu_gov[32];
+@@ -711,7 +702,6 @@ typedef struct settings
+       bool input_remap_binds_enable;
+       bool input_remap_sort_by_controller_enable;
+       bool input_autodetect_enable;
+-      bool input_sensors_enable;
+       bool input_overlay_enable;
+       bool input_overlay_enable_autopreferred;
+       bool input_overlay_behind_menu;
+diff --git a/gfx/video_driver.c b/gfx/video_driver.c
+index 7917922..529a16e 100644
+--- a/gfx/video_driver.c
++++ b/gfx/video_driver.c
+@@ -1278,9 +1278,9 @@ void video_switch_refresh_rate_maybe(
+ 
+    float refresh_rate                 = *refresh_rate_suggest;
+    float video_refresh_rate           = settings->floats.video_refresh_rate;
+-   float pal_threshold                = settings->floats.video_autoswitch_pal_threshold;
++   float pal_threshold                = DEFAULT_AUTOSWITCH_PAL_THRESHOLD;
+    unsigned crt_switch_resolution     = settings->uints.crt_switch_resolution;
+-   unsigned autoswitch_refresh_rate   = settings->uints.video_autoswitch_refresh_rate;
++   unsigned autoswitch_refresh_rate   = DEFAULT_AUTOSWITCH_REFRESH_RATE;
+    unsigned video_swap_interval       = runloop_get_video_swap_interval(
+          settings->uints.video_swap_interval);
+    unsigned video_bfi                 = settings->uints.video_black_frame_insertion;
+@@ -3700,9 +3700,6 @@ bool video_driver_init_internal(bool *video_is_threaded, bool verbosity_enabled)
+ 
+    video_display_server_init(video_st->display_type);
+ 
+-   if ((enum rotation)settings->uints.screen_orientation != ORIENTATION_NORMAL)
+-      video_display_server_set_screen_orientation((enum rotation)settings->uints.screen_orientation);
+-
+    /* Ensure that we preserve the 'grab mouse'
+     * state if it was enabled prior to driver
+     * (re-)initialisation */
+diff --git a/gfx/video_shader_parse.c b/gfx/video_shader_parse.c
+index 799ccc4..d0528bc 100644
+--- a/gfx/video_shader_parse.c
++++ b/gfx/video_shader_parse.c
+@@ -300,7 +300,7 @@ static void video_shader_replace_wildcards(char *s, size_t len, char *in_preset_
+                      replace_text         + _len,
+                      sizeof(replace_text) - _len,
+                      "%d",
+-                     config_get_ptr()->uints.video_rotation * 90);
++                     0);
+                break;
+             case RARCH_WILDCARD_VIDEO_FINAL_ROTATION:
+                _len  = strlcpy(replace_text, "VID-FINAL-ROT-", sizeof(replace_text));
+@@ -316,7 +316,7 @@ static void video_shader_replace_wildcards(char *s, size_t len, char *in_preset_
+                      replace_text         + _len,
+                      sizeof(replace_text) - _len,
+                      "%d",
+-                     config_get_ptr()->uints.screen_orientation * 90);
++                     0);
+                break;
+             case RARCH_WILDCARD_CORE_ASPECT_ORIENTATION:
+                {
+diff --git a/input/input_driver.c b/input/input_driver.c
+index beba85e..e2df51c 100644
+--- a/input/input_driver.c
++++ b/input/input_driver.c
+@@ -3532,7 +3532,7 @@ static void input_poll_overlay(
+          input_overlay_show_inputs          = (enum overlay_show_input_type)
+                settings->uints.input_overlay_show_inputs;
+    unsigned input_overlay_show_inputs_port  = settings->uints.input_overlay_show_inputs_port;
+-   float touch_scale                        = (float)settings->uints.input_touch_scale;
++   float touch_scale                        = (float)1;
+    bool ol_ptr_enable                       = settings->bools.input_overlay_pointer_enable;
+    bool osk_state_changed                   = false;
+ 
+@@ -4501,7 +4501,7 @@ void input_mapper_reset(void *data)
+ bool input_set_sensor_state(unsigned port,
+       enum retro_sensor_action action, unsigned rate)
+ {
+-   bool input_sensors_enable   = config_get_ptr()->bools.input_sensors_enable;
++   bool input_sensors_enable   = true;
+    return input_driver_set_sensor(
+       port, input_sensors_enable, action, rate);
+ }
+@@ -4546,14 +4546,7 @@ void joypad_driver_reinit(void *data, const char *joypad_driver_name)
+  **/
+ float input_get_sensor_state(unsigned port, unsigned id)
+ {
+-   settings_t *settings      = config_get_ptr();
+-   bool input_sensors_enable = settings->bools.input_sensors_enable;
+-   float sensitivity         = 1.0f;
+-   if (id >= RETRO_SENSOR_ACCELEROMETER_X && id <= RETRO_SENSOR_ACCELEROMETER_Z)
+-      sensitivity = settings->floats.input_sensor_accelerometer_sensitivity;
+-   else if (id >= RETRO_SENSOR_GYROSCOPE_X && id <= RETRO_SENSOR_GYROSCOPE_Z)
+-      sensitivity = settings->floats.input_sensor_gyroscope_sensitivity;
+-   return input_driver_get_sensor(port, input_sensors_enable, id) * sensitivity;
++   return input_driver_get_sensor(port, true, id);
+ }
+ 
+ /**
+diff --git a/menu/menu_displaylist.c b/menu/menu_displaylist.c
+index f976a49..9d02904 100644
+--- a/menu/menu_displaylist.c
++++ b/menu/menu_displaylist.c
+@@ -5584,6 +5584,7 @@ static int menu_displaylist_parse_audio_device_list(file_list_t *info_list,
+    return count;
+ }
+ 
++#ifdef HAVE_MIDI
+ static int menu_displaylist_parse_midi_device_list(file_list_t *info_list,
+       const char *info_path)
+ {
+@@ -5642,6 +5643,7 @@ static int menu_displaylist_parse_midi_device_list(file_list_t *info_list,
+ 
+    return count;
+ }
++#endif
+ 
+ #ifdef HAVE_MICROPHONE
+ static int menu_displaylist_parse_microphone_device_list(
+@@ -14571,7 +14573,9 @@ bool menu_displaylist_ctl(enum menu_displaylist_ctl_state type,
+             break;
+          case DISPLAYLIST_DROPDOWN_LIST_MIDI_DEVICE:
+             menu_entries_clear(info->list);
++#ifdef HAVE_MIDI
+             count              = menu_displaylist_parse_midi_device_list(info->list, info->path);
++#endif
+ 
+             if (count == 0)
+                if (menu_entries_append(info->list,
+diff --git a/menu/menu_driver.c b/menu/menu_driver.c
+index a4b23c1..c654b57 100644
+--- a/menu/menu_driver.c
++++ b/menu/menu_driver.c
+@@ -5280,7 +5280,7 @@ unsigned menu_event(
+    bool swap_scroll_btns                           = settings->bools.input_menu_swap_scroll_buttons;
+    bool menu_scroll_fast                           = settings->bools.menu_scroll_fast;
+    bool pointer_enabled                            = settings->bools.menu_pointer_enable;
+-   unsigned input_touch_scale                      = settings->uints.input_touch_scale;
++   unsigned input_touch_scale                      = 1;
+    unsigned menu_scroll_delay                      = settings->uints.menu_scroll_delay;
+ #ifdef HAVE_OVERLAY
+    bool input_overlay_enable                       = settings->bools.input_overlay_enable;
+diff --git a/menu/menu_setting.c b/menu/menu_setting.c
+index 6371398..2bd971e 100644
+--- a/menu/menu_setting.c
++++ b/menu/menu_setting.c
+@@ -6244,6 +6244,7 @@ static int setting_string_action_right_driver(
+ }
+ 
+ #if !defined(RARCH_CONSOLE)
++#ifdef HAVE_MIDI
+ static int setting_string_action_left_midi_input(
+       rarch_setting_t *setting, size_t idx, bool wraparound)
+ {
+@@ -6336,6 +6337,7 @@ static int setting_string_action_right_midi_output(
+    return -1;
+ }
+ #endif
++#endif
+ 
+ #ifdef HAVE_CHEATS
+ static size_t setting_get_string_representation_uint_cheat_exact(
+@@ -8625,13 +8627,6 @@ static void general_write_handler(rarch_setting_t *setting)
+             }
+          }
+          break;
+-      case MENU_ENUM_LABEL_SCREEN_ORIENTATION:
+-#ifndef ANDROID
+-         /* FIXME: Changing at runtime on Android causes setting to somehow be incremented again, many times */
+-         video_display_server_set_screen_orientation(
+-               (enum rotation)(*setting->value.target.unsigned_integer));
+-#endif
+-         break;
+       case MENU_ENUM_LABEL_AUDIO_VOLUME:
+          audio_set_float(AUDIO_ACTION_VOLUME_GAIN, *setting->value.target.fraction);
+          break;
+@@ -8711,6 +8706,7 @@ static void general_write_handler(rarch_setting_t *setting)
+       case MENU_ENUM_LABEL_VIDEO_WINDOW_SHOW_DECORATIONS:
+          video_display_server_set_window_decorations(settings->bools.video_window_show_decorations);
+          break;
++#ifdef HAVE_MIDI
+       case MENU_ENUM_LABEL_MIDI_INPUT:
+          midi_driver_set_input(settings->arrays.midi_input);
+          break;
+@@ -8720,6 +8716,7 @@ static void general_write_handler(rarch_setting_t *setting)
+       case MENU_ENUM_LABEL_MIDI_VOLUME:
+          midi_driver_set_volume(settings->uints.midi_volume);
+          break;
++#endif
+       case MENU_ENUM_LABEL_SUSTAINED_PERFORMANCE_MODE:
+          frontend_driver_set_sustained_performance_mode(settings->bools.sustained_performance_mode);
+          break;
+@@ -10826,6 +10823,7 @@ static bool setting_append_list(
+                parent_group);
+ #endif
+ 
++#ifdef HAVE_MIDI
+          if (string_is_not_equal(settings->arrays.midi_driver, "null"))
+          {
+             CONFIG_ACTION(
+@@ -10837,6 +10835,7 @@ static bool setting_append_list(
+                   parent_group);
+             SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_LAKKA_ADVANCED);
+          }
++#endif
+ 
+          for (user = 0; user < MAX_USERS; user++)
+             setting_append_list_input_player_options(list, list_info, parent_group, user);
+@@ -10985,6 +10984,7 @@ static bool setting_append_list(
+ 
+             j++;
+ 
++#ifdef HAVE_MIDI
+             string_options_entries[j].target          = settings->arrays.midi_driver;
+             string_options_entries[j].len             = sizeof(settings->arrays.midi_driver);
+             string_options_entries[j].name_enum_idx   = MENU_ENUM_LABEL_MIDI_DRIVER;
+@@ -10993,6 +10993,7 @@ static bool setting_append_list(
+             string_options_entries[j].values          = config_get_midi_driver_options();
+ 
+             j++;
++#endif
+ 
+             for (i = 0; i < j; i++)
+             {
+@@ -12922,38 +12923,6 @@ static bool setting_append_list(
+                }
+             }
+ 
+-            CONFIG_UINT(
+-                  list, list_info,
+-                  &settings->uints.video_autoswitch_refresh_rate,
+-                  MENU_ENUM_LABEL_VIDEO_AUTOSWITCH_REFRESH_RATE,
+-                  MENU_ENUM_LABEL_VALUE_VIDEO_AUTOSWITCH_REFRESH_RATE,
+-                  DEFAULT_AUTOSWITCH_REFRESH_RATE,
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+-            (*list)[list_info->index - 1].get_string_representation =
+-               &setting_get_string_representation_uint_video_autoswitch_refresh_rate;
+-            menu_settings_list_current_add_range(list, list_info, 0, AUTOSWITCH_REFRESH_RATE_LAST - 1, 1, true, true);
+-            (*list)[list_info->index - 1].ui_type   = ST_UI_TYPE_UINT_COMBOBOX;
+-
+-            CONFIG_FLOAT(
+-                  list, list_info,
+-                  &settings->floats.video_autoswitch_pal_threshold,
+-                  MENU_ENUM_LABEL_VIDEO_AUTOSWITCH_PAL_THRESHOLD,
+-                  MENU_ENUM_LABEL_VALUE_VIDEO_AUTOSWITCH_PAL_THRESHOLD,
+-                  DEFAULT_AUTOSWITCH_PAL_THRESHOLD,
+-                  "%.3f Hz",
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-               menu_settings_list_current_add_range(list, list_info, 50, 56, 0.1, true, true);
+-               SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ALLOW_INPUT);
+-
+             if (string_is_equal(settings->arrays.video_driver, "gl"))
+             {
+                CONFIG_BOOL(
+@@ -13636,39 +13605,6 @@ static bool setting_append_list(
+             MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+ #endif
+ 
+-            CONFIG_UINT(
+-                  list, list_info,
+-                  &settings->uints.video_rotation,
+-                  MENU_ENUM_LABEL_VIDEO_ROTATION,
+-                  MENU_ENUM_LABEL_VALUE_VIDEO_ROTATION,
+-                  0,
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            menu_settings_list_current_add_range(list, list_info, 0, 3, 1, true, true);
+-            (*list)[list_info->index - 1].ui_type   = ST_UI_TYPE_UINT_COMBOBOX;
+-            (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+-            (*list)[list_info->index - 1].get_string_representation =
+-               &setting_get_string_representation_uint_video_rotation;
+-
+-            CONFIG_UINT(
+-                  list, list_info,
+-                  &settings->uints.screen_orientation,
+-                  MENU_ENUM_LABEL_SCREEN_ORIENTATION,
+-                  MENU_ENUM_LABEL_VALUE_SCREEN_ORIENTATION,
+-                  0,
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            menu_settings_list_current_add_range(list, list_info, 0, 3, 1, true, true);
+-            (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+-            (*list)[list_info->index - 1].get_string_representation =
+-               &setting_get_string_representation_uint_screen_orientation;
+-
+             END_SUB_GROUP(list, list_info, parent_group);
+ 
+             if (video_driver_supports_hdr())
+@@ -15337,23 +15273,6 @@ static bool setting_append_list(
+             menu_settings_list_current_add_range(list, list_info, 1, 4, 1, true, true);
+ #endif
+ 
+-            CONFIG_UINT(
+-                  list, list_info,
+-                  &settings->uints.input_touch_scale,
+-                  MENU_ENUM_LABEL_INPUT_TOUCH_SCALE,
+-                  MENU_ENUM_LABEL_VALUE_INPUT_TOUCH_SCALE,
+-                  DEFAULT_TOUCH_SCALE,
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+-            (*list)[list_info->index - 1].get_string_representation =
+-                  &setting_get_string_representation_input_touch_scale;
+-            (*list)[list_info->index - 1].offset_by = 1;
+-            menu_settings_list_current_add_range(list, list_info, 1, 4, 1, true, true);
+-
+ #ifdef UDEV_TOUCH_SUPPORT
+             CONFIG_BOOL(
+                   list, list_info,
+@@ -15744,22 +15663,6 @@ static bool setting_append_list(
+                   );
+ #endif
+ 
+-            CONFIG_BOOL(
+-                  list, list_info,
+-                  &settings->bools.input_sensors_enable,
+-                  MENU_ENUM_LABEL_INPUT_SENSORS_ENABLE,
+-                  MENU_ENUM_LABEL_VALUE_INPUT_SENSORS_ENABLE,
+-                  DEFAULT_INPUT_SENSORS_ENABLE,
+-                  MENU_ENUM_LABEL_VALUE_OFF,
+-                  MENU_ENUM_LABEL_VALUE_ON,
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler,
+-                  SD_FLAG_NONE
+-                  );
+-
+             CONFIG_BOOL(
+                   list, list_info,
+                   &settings->bools.input_auto_mouse_grab,
+@@ -15900,36 +15803,6 @@ static bool setting_append_list(
+             (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+             menu_settings_list_current_add_range(list, list_info, -5.0, 5.0, 0.1, true, true);
+ 
+-            CONFIG_FLOAT(
+-                  list, list_info,
+-                  &settings->floats.input_sensor_accelerometer_sensitivity,
+-                  MENU_ENUM_LABEL_INPUT_SENSOR_ACCELEROMETER_SENSITIVITY,
+-                  MENU_ENUM_LABEL_VALUE_INPUT_SENSOR_ACCELEROMETER_SENSITIVITY,
+-                  DEFAULT_SENSOR_ACCELEROMETER_SENSITIVITY,
+-                  "%.1f",
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+-            menu_settings_list_current_add_range(list, list_info, -5.0, 5.0, 0.1, true, true);
+-
+-            CONFIG_FLOAT(
+-                  list, list_info,
+-                  &settings->floats.input_sensor_gyroscope_sensitivity,
+-                  MENU_ENUM_LABEL_INPUT_SENSOR_GYROSCOPE_SENSITIVITY,
+-                  MENU_ENUM_LABEL_VALUE_INPUT_SENSOR_GYROSCOPE_SENSITIVITY,
+-                  DEFAULT_SENSOR_GYROSCOPE_SENSITIVITY,
+-                  "%.1f",
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+-            menu_settings_list_current_add_range(list, list_info, -5.0, 5.0, 0.1, true, true);
+-
+             CONFIG_UINT(
+                   list, list_info,
+                   &settings->uints.input_bind_timeout,
+@@ -24523,6 +24396,7 @@ static bool setting_append_list(
+          END_SUB_GROUP(list, list_info, parent_group);
+          END_GROUP(list, list_info, parent_group);
+          break;
++#ifdef HAVE_MIDI
+       case SETTINGS_LIST_MIDI:
+          START_GROUP(list, list_info, &group_info,
+                msg_hash_to_str(MENU_ENUM_LABEL_VALUE_MIDI_SETTINGS), parent_group);
+@@ -24585,6 +24459,7 @@ static bool setting_append_list(
+          END_SUB_GROUP(list, list_info, parent_group);
+          END_GROUP(list, list_info, parent_group);
+          break;
++#endif
+       case SETTINGS_LIST_MANUAL_CONTENT_SCAN:
+          START_GROUP(list, list_info, &group_info,
+                msg_hash_to_str(MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_LIST), parent_group);
+diff --git a/retroarch.c b/retroarch.c
+index b167283..8d471dd 100644
+--- a/retroarch.c
++++ b/retroarch.c
+@@ -523,6 +523,7 @@ static void uninit_location(void *data, location_driver_state_t *location_st)
+    location_st->data   = NULL;
+ }
+ 
++#ifdef HAVE_MIDI
+ static void *rarch_midi_drv_data;
+ static struct string_list *rarch_midi_drv_inputs;
+ static struct string_list *rarch_midi_drv_outputs;
+@@ -1127,6 +1128,7 @@ size_t midi_driver_get_event_size(uint8_t status)
+ 
+    return midi_drv_ev_sizes[status - 0x80];
+ }
++#endif /* HAVE_MIDI */
+ 
+ /**
+  * find_driver_nonempty:
+@@ -1193,11 +1195,13 @@ static size_t find_driver_nonempty(
+       if (record_drivers[i])
+          return strlcpy(s, record_drivers[i]->ident, len);
+    }
++#ifdef HAVE_MIDI
+    else if (string_is_equal(label, "midi_driver"))
+    {
+       if (midi_driver_find_handle(i))
+          return strlcpy(s, midi_drivers[i]->ident, len);
+    }
++#endif
+    else if (string_is_equal(label, "audio_resampler_driver"))
+    {
+       if (audio_resampler_driver_find_handle(i))
+@@ -1574,7 +1578,7 @@ void drivers_init(
+          && !(runloop_st->flags & RUNLOOP_FLAG_IS_INITED))
+    {
+       float refresh_rate               = video_st->av_info.timing.fps;
+-      unsigned autoswitch_refresh_rate = settings->uints.video_autoswitch_refresh_rate;
++      unsigned autoswitch_refresh_rate = DEFAULT_AUTOSWITCH_REFRESH_RATE;
+       bool exclusive_fullscreen        = settings->bools.video_fullscreen && !settings->bools.video_windowed_fullscreen;
+       bool windowed_fullscreen         = settings->bools.video_fullscreen &&  settings->bools.video_windowed_fullscreen;
+       bool all_fullscreen              = settings->bools.video_fullscreen ||  settings->bools.video_windowed_fullscreen;
+@@ -1765,8 +1769,10 @@ void drivers_init(
+       led_driver_init(settings->arrays.led_driver);
+ 
+    /* Initialize MIDI driver */
++#ifdef HAVE_MIDI
+    if (flags & DRIVER_MIDI_MASK)
+       midi_driver_init(settings);
++#endif
+ 
+ #ifdef HAVE_LAKKA
+    cpu_scaling_driver_init();
+@@ -1870,8 +1876,10 @@ void driver_uninit(int flags, enum driver_lifetime_flags lifetime_flags)
+       microphone_driver_deinit(lifetime_flags & DRIVER_LIFETIME_RESET);
+ #endif
+ 
++#ifdef HAVE_MIDI
+    if (flags & DRIVER_MIDI_MASK)
+       midi_driver_free();
++#endif
+ 
+ #ifdef HAVE_LAKKA
+    cpu_scaling_driver_free();
+@@ -2311,6 +2319,7 @@ static struct string_list *string_list_new_special(
+          }
+          break;
+       case STRING_LIST_MIDI_DRIVERS:
++#ifdef HAVE_MIDI
+          for (i = 0; midi_driver_find_handle(i); i++)
+          {
+             const char *opt  = midi_drivers[i]->ident;
+@@ -2318,6 +2327,7 @@ static struct string_list *string_list_new_special(
+ 
+             string_list_append(s, opt, attr);
+          }
++#endif
+          break;
+       case STRING_LIST_CLOUD_SYNC_DRIVERS:
+ #ifdef HAVE_CLOUDSYNC
+@@ -4368,7 +4378,7 @@ bool command_event(enum event_command cmd, void *data)
+                layout_desc.y_separation_portrait   = settings->floats.input_overlay_y_separation_portrait;
+                layout_desc.x_offset_portrait       = settings->floats.input_overlay_x_offset_portrait;
+                layout_desc.y_offset_portrait       = settings->floats.input_overlay_y_offset_portrait;
+-               layout_desc.touch_scale             = (float)settings->uints.input_touch_scale;
++               layout_desc.touch_scale             = (float)DEFAULT_TOUCH_SCALE;
+                layout_desc.auto_scale              = settings->bools.input_overlay_auto_scale;
+             }
+ 
+diff --git a/runloop.c b/runloop.c
+index 679517b..13aef8b 100644
+--- a/runloop.c
++++ b/runloop.c
+@@ -2529,15 +2529,10 @@ bool runloop_environment_cb(unsigned cmd, void *data)
+ 
+       case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE:
+       {
+-         settings_t *settings                 = config_get_ptr();
+-         bool input_sensors_enable            = settings->bools.input_sensors_enable;
+          struct retro_sensor_interface *iface = (struct retro_sensor_interface*)data;
+ 
+          RARCH_LOG("[Environ] GET_SENSOR_INTERFACE.\n");
+ 
+-         if (!input_sensors_enable)
+-            return false;
+-
+          iface->set_sensor_state = input_set_sensor_state;
+          iface->get_sensor_input = input_get_sensor_state;
+          break;
+@@ -3180,6 +3175,7 @@ bool runloop_environment_cb(unsigned cmd, void *data)
+          break;
+       }
+ 
++#ifdef HAVE_MIDI
+       case RETRO_ENVIRONMENT_GET_MIDI_INTERFACE:
+       {
+          struct retro_midi_interface *midi_interface =
+@@ -3197,6 +3193,7 @@ bool runloop_environment_cb(unsigned cmd, void *data)
+          }
+          break;
+       }
++#endif
+ 
+       case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
+          *(bool *)data = ((runloop_st->flags & RUNLOOP_FLAG_FASTMOTION) > 0);
+@@ -4561,7 +4558,7 @@ unsigned int retroarch_get_core_requested_rotation(void)
+ */
+ unsigned int retroarch_get_rotation(void)
+ {
+-   return config_get_ptr()->uints.video_rotation + runloop_state.system.rotation;
++   return runloop_state.system.rotation;
+ }
+ 
+ static void retro_run_null(void) { } /* Stub function callback impl. */
+@@ -4870,7 +4867,9 @@ void runloop_pause_checks(void)
+       if (!is_idle)
+          video_driver_cached_frame();
+ 
++#ifdef HAVE_MIDI
+       midi_driver_set_all_sounds_off();
++#endif
+ 
+ #ifdef HAVE_PRESENCE
+       userdata.status = PRESENCE_GAME_PAUSED;
