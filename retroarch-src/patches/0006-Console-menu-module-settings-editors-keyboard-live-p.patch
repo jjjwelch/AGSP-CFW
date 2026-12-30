@@ -1,0 +1,3300 @@
+From d9c6b7bad1f7c9b61af1aac61dfb89461fad2e37 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 00:03:36 -0500
+Subject: [PATCH 6/6] Console menu module: settings, editors, keyboard, live
+ preview
+
+---
+ Makefile.common                   |    1 +
+ menu/cbs/menu_cbs_deferred_push.c |    4 +
+ menu/cbs/menu_cbs_ok.c            |   24 +
+ menu/menu_agsp.c                  | 1459 +++++++++++++++++++++++++++++
+ menu/menu_agsp.h                  |  178 ++++
+ menu/menu_cbs.h                   |    3 +
+ menu/menu_defines.h               |    1 +
+ menu/menu_displaylist.c           |    2 +
+ menu/menu_displaylist.h           |    2 +
+ menu/menu_driver.c                |  150 +--
+ menu/menu_setting.c               |  710 ++++++++++++--
+ network/wifi_driver.h             |    2 +-
+ 12 files changed, 2349 insertions(+), 187 deletions(-)
+ create mode 100644 menu/menu_agsp.c
+ create mode 100644 menu/menu_agsp.h
+
+diff --git a/Makefile.common b/Makefile.common
+index f5cd919..82f40fd 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -1107,6 +1107,7 @@ endif
+ 
+ ifeq ($(HAVE_MENU_COMMON), 1)
+    OBJ += menu/menu_setting.o \
++          menu/menu_agsp.o \
+           menu/menu_driver.o \
+           menu/cbs/menu_cbs_ok.o \
+           menu/cbs/menu_cbs_cancel.o \
+diff --git a/menu/cbs/menu_cbs_deferred_push.c b/menu/cbs/menu_cbs_deferred_push.c
+index dfd7765..2c1ddf2 100644
+--- a/menu/cbs/menu_cbs_deferred_push.c
++++ b/menu/cbs/menu_cbs_deferred_push.c
+@@ -629,7 +629,9 @@ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list, PUSH_DEFAULT, DIS
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_special, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_SPECIAL)
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_resolution, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_RESOLUTION)
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_audio_device, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_AUDIO_DEVICE)
++#ifdef HAVE_MIDI
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_midi_device, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_MIDI_DEVICE)
++#endif
+ #ifdef HAVE_MICROPHONE
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_microphone_device, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_MICROPHONE_DEVICE)
+ #endif
+@@ -680,7 +682,9 @@ static int menu_cbs_init_bind_deferred_push_compare_label(
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_SPECIAL, deferred_push_dropdown_box_list_special},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_RESOLUTION, deferred_push_dropdown_box_list_resolution},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_AUDIO_DEVICE, deferred_push_dropdown_box_list_audio_device},
++#ifdef HAVE_MIDI
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_MIDI_DEVICE, deferred_push_dropdown_box_list_midi_device},
++#endif
+ #ifdef HAVE_MICROPHONE
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_MICROPHONE_DEVICE, deferred_push_dropdown_box_list_microphone_device},
+       {MENU_ENUM_LABEL_DEFERRED_MICROPHONE_SETTINGS_LIST, deferred_push_microphone_settings_list},
+diff --git a/menu/cbs/menu_cbs_ok.c b/menu/cbs/menu_cbs_ok.c
+index 05a1da8..a40a05f 100644
+--- a/menu/cbs/menu_cbs_ok.c
++++ b/menu/cbs/menu_cbs_ok.c
+@@ -6468,6 +6468,30 @@ static int action_ok_delete_entry(const char *path,
+    return 0;
+ }
+ 
++int action_delete_current_screenshot(void)
++{
++   const struct playlist_entry *entry = NULL;
++   playlist_t *playlist               = playlist_get_cached();
++   menu_handle_t *menu                = menu_state_get_ptr()->driver_data;
++   const char *dir                    = config_get_ptr()->paths.directory_screenshot;
++
++   if (!playlist || !menu)
++      return -1;
++
++   playlist_get_index(playlist, menu->rpl_entry_selection_ptr, &entry);
++   /* never delete anything outside of the screenshots folder */
++   if (     entry && !string_is_empty(entry->path) && !string_is_empty(dir)
++         && !strncmp(entry->path, dir, strlen(dir)))
++   {
++      const char *msg                 = filestream_delete(entry->path) == 0
++            ? "Screenshot deleted." : "Could not delete screenshot.";
++      runloop_msg_queue_push(msg, strlen(msg), 1, 100, true, NULL,
++            MESSAGE_QUEUE_ICON_DEFAULT, MESSAGE_QUEUE_CATEGORY_INFO);
++   }
++
++   return action_ok_delete_entry(NULL, NULL, 0, 0, 0);
++}
++
+ static int action_ok_rdb_entry_submenu(const char *path,
+       const char *label, unsigned type, size_t idx, size_t entry_idx)
+ {
+diff --git a/menu/menu_agsp.c b/menu/menu_agsp.c
+new file mode 100644
+index 0000000..3dc44ea
+--- /dev/null
++++ b/menu/menu_agsp.c
+@@ -0,0 +1,1459 @@
++/*  RetroArch - A frontend for libretro.
++ *
++ *  Menu additions for the Atari GameStation Pro firmware, see menu_agsp.h
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <math.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++
++#include <compat/strl.h>
++#include <string/stdstring.h>
++#include <retro_miscellaneous.h>
++
++#include "menu_agsp.h"
++#include "menu_driver.h"
++#include "menu_setting.h"
++#include "menu_input.h"
++#include "menu_cbs.h"
++
++#include "../command.h"
++#include "../configuration.h"
++#include "../input/input_driver.h"
++#include "../msg_hash.h"
++
++#define AGSP_DIR              "/mnt/sdcard/retroarch"
++#define AGSP_NET_DIR          AGSP_DIR "/net"
++#define AGSP_BT_DIR           AGSP_DIR "/bt"
++#define AGSP_LIGHT_MODE_SYSFS "/sys/module/lightmode/parameters/mode"
++
++/* ================================================================================================================ */
++/* Colours                                                                                                          */
++/* ================================================================================================================ */
++
++const struct agsp_color agsp_colors[AGSP_NUM_COLORS] = {
++   { "White",           0xff, 0xff, 0xff },
++   { "Light Gray",      0xc0, 0xc0, 0xc0 },
++   { "Gray",            0x80, 0x80, 0x80 },
++   { "Black",           0x00, 0x00, 0x00 },
++   { "Red",             0xff, 0x00, 0x00 },
++   { "Orange",          0xff, 0x80, 0x00 },
++   { "Yellow",          0xff, 0xff, 0x00 },
++   { "Lime",            0x80, 0xff, 0x00 },
++   { "Green",           0x00, 0xff, 0x00 },
++   { "Cyan",            0x00, 0xff, 0xff },
++   { "Sky Blue",        0x00, 0xa0, 0xff },
++   { "Blue",            0x00, 0x00, 0xff },
++   { "Purple",          0x8c, 0x3c, 0xff },
++   { "Magenta",         0xff, 0x00, 0xff },
++   { "Pink",            0xff, 0x80, 0xc0 },
++   { "Legacy Red",      0xbe, 0x50, 0x45 },
++   { "Dark Purple",     0x94, 0x5a, 0x94 },
++   { "Golden",          0xcd, 0xae, 0x54 },
++   { "Electric Blue",   0x03, 0xa2, 0xfe },
++   { "Apple Green",     0x66, 0x86, 0x3a },
++   { "True Green",      0x00, 0xc8, 0x00 },
++   { "Undersea",        0x45, 0x7d, 0x8c },
++   { "Volcanic Red",    0xff, 0x00, 0x19 },
++   { "Morning Blue",    0x87, 0xce, 0xfa },
++   { "Lime Green",      0xd1, 0xff, 0x52 },
++   { "Pikachu Yellow",  0xfe, 0xdd, 0x03 },
++   { "Gamecube Purple", 0xa0, 0x8c, 0xd3 },
++   { "Famicom Red",     0xce, 0x7e, 0x6e },
++   { "Flaming Hot",     0xff, 0x7d, 0x03 },
++   { "Ice Cold",        0xae, 0xf0, 0xff }
++};
++
++const struct agsp_color agsp_xmb_colors[AGSP_NUM_XMB_COLORS] = {
++   { "Red",             0xff, 0x00, 0x00 },
++   { "Orange",          0xff, 0x80, 0x00 },
++   { "Yellow",          0xff, 0xff, 0x00 },
++   { "Green",           0x00, 0xff, 0x00 },
++   { "Cyan",            0x00, 0xff, 0xff },
++   { "Sky Blue",        0x00, 0xa0, 0xff },
++   { "Blue",            0x00, 0x00, 0xff },
++   { "Purple",          0x8c, 0x3c, 0xff },
++   { "Magenta",         0xff, 0x00, 0xff },
++   { "Pink",            0xff, 0x80, 0xc0 }
++};
++
++void agsp_apply_font_color(void)
++{
++   settings_t *settings = config_get_ptr();
++   unsigned i           = settings->uints.menu_font_color_preset;
++
++   if (i >= AGSP_NUM_COLORS)
++      i                 = 0;
++   settings->uints.menu_font_color_preset = i;
++   settings->uints.menu_font_color_red    = agsp_colors[i].r;
++   settings->uints.menu_font_color_green  = agsp_colors[i].g;
++   settings->uints.menu_font_color_blue   = agsp_colors[i].b;
++}
++
++void agsp_apply_chat_colors(void)
++{
++   settings_t *settings = config_get_ptr();
++   unsigned name        = settings->uints.netplay_chat_color_name_preset;
++   unsigned msg         = settings->uints.netplay_chat_color_msg_preset;
++
++   if (name >= AGSP_NUM_COLORS)
++      name              = 8; /* green */
++   if (msg >= AGSP_NUM_COLORS)
++      msg               = 0; /* white */
++   settings->uints.netplay_chat_color_name = (agsp_colors[name].r << 16) | (agsp_colors[name].g << 8) | agsp_colors[name].b;
++   settings->uints.netplay_chat_color_msg  = (agsp_colors[msg].r  << 16) | (agsp_colors[msg].g  << 8) | agsp_colors[msg].b;
++   settings->uints.netplay_chat_color_name_preset = name;
++   settings->uints.netplay_chat_color_msg_preset  = msg;
++}
++
++size_t agsp_repr_color(rarch_setting_t *setting, char *s, size_t len)
++{
++   if (setting && *setting->value.target.unsigned_integer < AGSP_NUM_COLORS)
++      return strlcpy(s, agsp_colors[*setting->value.target.unsigned_integer].name, len);
++   return 0;
++}
++
++/* ================================================================================================================ */
++/* Settings that are fixed in this firmware (their menu entries are gone)                                           */
++/* ================================================================================================================ */
++
++void agsp_lock_settings(settings_t *settings)
++{
++   /* look and feel */
++   settings->uints.menu_xmb_animation_opening_main_menu    = 0;
++   settings->uints.menu_xmb_animation_horizontal_highlight = 0;
++   settings->uints.menu_xmb_animation_move_up_down         = 1;
++   settings->bools.menu_ticker_smooth                      = true;
++   settings->bools.menu_horizontal_animation               = true;
++   settings->uints.menu_ticker_type                        = 1;
++   settings->uints.menu_xmb_theme                          = 0;
++   /* only the ribbons that this GPU can draw at full speed */
++   if (settings->uints.menu_xmb_shader_pipeline > 2)
++      settings->uints.menu_xmb_shader_pipeline             = 2;
++   agsp_apply_font_color();
++   agsp_apply_chat_colors();
++   settings->bools.ozone_truncate_playlist_name            = true;
++   settings->bools.ozone_sort_after_truncate_playlist_name = false;
++   settings->uints.menu_startup_page                       = 2; /* favorites */
++   settings->floats.menu_screensaver_animation_speed       = 1.0f;
++   settings->bools.menu_widget_scale_auto                  = true;
++   settings->bools.menu_show_advanced_settings             = true;
++   settings->bools.menu_enable_widgets                     = true;
++   settings->bools.video_font_enable                       = true;
++   settings->bools.input_menu_singleclick_playlists        = false;
++
++   /* files */
++   settings->bools.savefiles_in_content_dir                = false;
++   settings->bools.savestates_in_content_dir               = false;
++   settings->bools.screenshots_in_content_dir              = false;
++   settings->bools.sort_savefiles_by_content_enable        = false;
++   settings->bools.sort_savestates_by_content_enable       = false;
++   settings->bools.sort_screenshots_by_content_enable      = false;
++   settings->bools.save_file_compression                   = false;
++   settings->bools.savestate_file_compression              = false;
++   settings->bools.block_sram_overwrite                    = false;
++   settings->bools.content_runtime_log                     = false;
++   settings->bools.content_runtime_log_aggregate           = true;
++
++   /* cores */
++   settings->bools.check_firmware_before_loading           = false;
++   settings->bools.core_option_category_enable             = true;
++   settings->bools.core_info_cache_enable                  = true;
++   settings->bools.load_dummy_on_core_shutdown             = true;
++   settings->bools.driver_switch_enable                    = true;
++   settings->bools.video_shared_context                    = false;
++
++   /* playlists */
++   settings->bools.scan_serial_and_crc                     = false;
++   settings->uints.playlist_sublabel_runtime_type          = 1;
++   settings->bools.playlist_show_sublabels                 = true;
++   settings->bools.playlist_show_entry_idx                 = true;
++   settings->bools.playlist_fuzzy_archive_match            = false;
++   settings->bools.playlist_portable_paths                 = false;
++   settings->bools.playlist_allow_non_png                  = false;
++   settings->bools.playlist_use_old_format                 = false;
++   settings->bools.network_on_demand_thumbnails            = false;
++
++   /* notifications */
++   settings->bools.video_statistics_show                   = false;
++   settings->bools.video_framecount_show                   = false;
++   settings->bools.video_memory_show                       = false;
++   settings->bools.notification_show_autoconfig            = true;
++   settings->bools.notification_show_autoconfig_fails      = true;
++   settings->bools.notification_show_refresh_rate          = true;
++
++   /* netplay */
++   settings->bools.netplay_require_slaves                  = false;
++   settings->bools.netplay_allow_pausing                   = true;
++
++   /* input */
++   settings->bools.input_auto_mouse_grab                   = false;
++   settings->bools.input_hotkey_device_merge               = false;
++   settings->uints.input_quit_gamepad_combo                = 0;
++   strlcpy(settings->arrays.input_driver,        "udev", sizeof(settings->arrays.input_driver));
++   strlcpy(settings->arrays.input_joypad_driver, "udev", sizeof(settings->arrays.input_joypad_driver));
++   settings->bools.input_autodetect_enable                 = true;
++   settings->bools.input_remap_binds_enable                = true;
++   settings->bools.input_remap_sort_by_controller_enable   = true;
++   settings->uints.input_bind_timeout                      = 5;
++}
++
++/* ================================================================================================================ */
++/* Console settings                                                                                                 */
++/* ================================================================================================================ */
++
++agsp_state_t agsp_st = {
++   AGSP_ASK, AGSP_ASK, AGSP_ASK, AGSP_ASK, AGSP_ASK, AGSP_ASK, AGSP_ASK, AGSP_ASK,
++   0, 0,
++   0, 0, 0, "", "", "", "", 1,
++   1, 1, 2026,
++   0, 0, 0, 0, 0, 1
++};
++
++static bool agsp_net_loaded = false;
++
++/* what the "lightmode" kernel module calls RGB, white and orange */
++static const int agsp_light_modes[3] = {3, 1, 2};
++
++static const struct { const char *name; const char *tz; } agsp_timezones[AGSP_NUM_TIMEZONES] = {
++   { "UTC",                            "UTC0" },
++   { "US Eastern",                     "EST5EDT,M3.2.0,M11.1.0" },
++   { "US Central",                     "CST6CDT,M3.2.0,M11.1.0" },
++   { "US Mountain",                    "MST7MDT,M3.2.0,M11.1.0" },
++   { "US Arizona (no daylight saving)", "MST7" },
++   { "US Pacific",                     "PST8PDT,M3.2.0,M11.1.0" },
++   { "US Alaska",                      "AKST9AKDT,M3.2.0,M11.1.0" },
++   { "US Hawaii",                      "HST10" },
++   { "UK / Ireland",                   "GMT0BST,M3.5.0/1,M10.5.0" },
++   { "Central Europe",                 "CET-1CEST,M3.5.0,M10.5.0/3" },
++   { "Eastern Europe",                 "EET-2EEST,M3.5.0/3,M10.5.0/4" },
++   { "India",                          "IST-5:30" },
++   { "China / Singapore",              "CST-8" },
++   { "Japan / Korea",                  "JST-9" },
++   { "Australia Eastern",              "AEST-10AEDT,M10.1.0,M4.1.0/3" },
++   { "New Zealand",                    "NZST-12NZDT,M9.5.0,M4.1.0/3" }
++};
++
++/* first line of a small text file */
++static bool agsp_read_line(const char *path, char *s, size_t len)
++{
++   char *nl;
++   FILE *f = fopen(path, "r");
++
++   s[0]    = '\0';
++   if (!f)
++      return false;
++   if (!fgets(s, len, f))
++      s[0] = '\0';
++   fclose(f);
++   if ((nl = strchr(s, '\n')))
++      *nl  = '\0';
++   return true;
++}
++
++static int agsp_read_int(const char *path, int def)
++{
++   int val = def;
++   FILE *f = fopen(path, "r");
++   if (f)
++   {
++      if (fscanf(f, "%d", &val) != 1)
++         val = def;
++      fclose(f);
++   }
++   return val;
++}
++
++static bool agsp_write_text(const char *path, const char *text)
++{
++   FILE *f = fopen(path, "w");
++   if (!f)
++      return false;
++   if (text)
++      fputs(text, f);
++   fclose(f);
++   return true;
++}
++
++/* The firmware's scripts watch for empty files like these */
++static void agsp_flag_file(const char *dir, const char *name, bool create)
++{
++   char path[128];
++   snprintf(path, sizeof(path), "%s/%s", dir, name);
++   if (create)
++      agsp_write_text(path, NULL);
++   else
++      unlink(path);
++}
++
++static bool agsp_flag_file_exists(const char *dir, const char *name)
++{
++   char path[128];
++   snprintf(path, sizeof(path), "%s/%s", dir, name);
++   return access(path, F_OK) == 0;
++}
++
++/* ---- network ---- */
++
++static void agsp_net_load(void)
++{
++   char line[96];
++   FILE *f                = fopen(AGSP_NET_DIR "/netcfg", "r");
++
++   agsp_net_loaded        = true;
++   agsp_st.net_static     = 0;
++   agsp_st.net_ip[0]      = '\0';
++   agsp_st.net_mask[0]    = '\0';
++   agsp_st.net_gateway[0] = '\0';
++   agsp_st.net_dns[0]     = '\0';
++
++   if (f)
++   {
++      while (fgets(line, sizeof(line), f))
++      {
++         char *val;
++         char *nl         = strchr(line, '\n');
++         if (nl)
++            *nl           = '\0';
++         if (!(val = strchr(line, '=')))
++            continue;
++         *val++           = '\0';
++         if (string_is_equal(line, "MODE"))
++            agsp_st.net_static = string_is_equal(val, "static");
++         else if (string_is_equal(line, "IP"))
++            strlcpy(agsp_st.net_ip,      val, sizeof(agsp_st.net_ip));
++         else if (string_is_equal(line, "MASK"))
++            strlcpy(agsp_st.net_mask,    val, sizeof(agsp_st.net_mask));
++         else if (string_is_equal(line, "GW"))
++            strlcpy(agsp_st.net_gateway, val, sizeof(agsp_st.net_gateway));
++         else if (string_is_equal(line, "DNS"))
++            strlcpy(agsp_st.net_dns,     val, sizeof(agsp_st.net_dns));
++      }
++      fclose(f);
++   }
++   if (!agsp_st.net_mask[0])
++      strlcpy(agsp_st.net_mask, "255.255.255.0", sizeof(agsp_st.net_mask));
++
++   agsp_st.net_ftp        = !agsp_flag_file_exists(AGSP_NET_DIR, "noftp");
++   agsp_st.net_wifi       =  agsp_flag_file_exists(AGSP_NET_DIR, "conntype_wifi");
++}
++
++static void agsp_net_save(void)
++{
++   FILE *f;
++   mkdir(AGSP_NET_DIR, 0755);
++   if (!(f = fopen(AGSP_NET_DIR "/netcfg", "w")))
++      return;
++   fprintf(f, "MODE=%s\nIP=%s\nMASK=%s\nGW=%s\nDNS=%s\n",
++         agsp_st.net_static ? "static" : "dhcp",
++         agsp_st.net_ip, agsp_st.net_mask, agsp_st.net_gateway, agsp_st.net_dns);
++   fclose(f);
++}
++
++/* ---- clock ---- */
++
++/* Read the clock; the time setting's limits depend on the 12/24 hour format */
++static void agsp_clock_refresh(void)
++{
++   struct tm tm_;
++   rarch_setting_t *setting = NULL;
++   settings_t *settings     = config_get_ptr();
++   time_t now               = time(NULL);
++
++   localtime_r(&now, &tm_);
++   agsp_st.day              = tm_.tm_mday;
++   agsp_st.month            = tm_.tm_mon + 1;
++   agsp_st.year             = tm_.tm_year + 1900;
++   agsp_st.minute           = tm_.tm_min;
++   agsp_st.pm               = tm_.tm_hour >= 12;
++   agsp_st.clock_24h        = !(settings
++         && settings->uints.menu_timedate_style >= MENU_TIMEDATE_STYLE_YMD_HMS_AMPM
++         && settings->uints.menu_timedate_style <= MENU_TIMEDATE_STYLE_HM_AMPM);
++   agsp_st.hour             = tm_.tm_hour;
++   if (!agsp_st.clock_24h)
++   {
++      agsp_st.hour         %= 12;
++      if (agsp_st.hour == 0)
++         agsp_st.hour       = 12;
++   }
++
++   if (     menu_state_get_ptr()->entries.list_settings
++         && (setting = menu_setting_find_enum(MENU_ENUM_LABEL_DT_HOUR)))
++   {
++      setting->min          = agsp_st.clock_24h ? 0.0f  : 1.0f;
++      setting->max          = agsp_st.clock_24h ? 23.0f : 12.0f;
++      setting->offset_by    = agsp_st.clock_24h ? 0     : 1;
++   }
++}
++
++/* Set the clock from agsp_st */
++static void agsp_clock_apply(void)
++{
++   static const int month_days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
++   struct tm tm_        = {0};
++   struct timeval tv    = {0};
++   int days             = month_days[(agsp_st.month + 11) % 12];
++
++   if (     agsp_st.month == 2
++         && ((agsp_st.year % 4 == 0 && agsp_st.year % 100 != 0) || agsp_st.year % 400 == 0))
++      days              = 29;
++   if (agsp_st.day > days)
++      agsp_st.day       = days;
++
++   tm_.tm_year          = agsp_st.year - 1900;
++   tm_.tm_mon           = agsp_st.month - 1;
++   tm_.tm_mday          = agsp_st.day;
++   tm_.tm_hour          = agsp_st.hour;
++   if (!agsp_st.clock_24h)
++      tm_.tm_hour       = agsp_st.hour % 12 + (agsp_st.pm ? 12 : 0);
++   tm_.tm_min           = agsp_st.minute;
++   tm_.tm_isdst         = -1;
++
++   if ((tv.tv_sec = mktime(&tm_)) != (time_t)-1)
++      settimeofday(&tv, NULL);
++   agsp_clock_refresh();
++}
++
++static void agsp_clock_set_timezone(unsigned idx)
++{
++   setenv("TZ", agsp_timezones[idx < AGSP_NUM_TIMEZONES ? idx : 0].tz, 1);
++   tzset();
++}
++
++/* Switch the menu's clock between 12 and 24 hours, keeping the style of the date */
++static void agsp_clock_set_format(bool h24)
++{
++   /* 24 hours, 12 hours */
++   static const uint8_t styles[10][2] = {
++      { MENU_TIMEDATE_STYLE_YMD_HMS,      MENU_TIMEDATE_STYLE_YMD_HMS_AMPM },
++      { MENU_TIMEDATE_STYLE_YMD_HM,       MENU_TIMEDATE_STYLE_YMD_HM_AMPM },
++      { MENU_TIMEDATE_STYLE_MDYYYY_HMS,   MENU_TIMEDATE_STYLE_MDYYYY_HMS_AMPM },
++      { MENU_TIMEDATE_STYLE_MDYYYY_HM,    MENU_TIMEDATE_STYLE_MDYYYY_HM_AMPM },
++      { MENU_TIMEDATE_STYLE_MD_HM,        MENU_TIMEDATE_STYLE_MD_HM_AMPM },
++      { MENU_TIMEDATE_STYLE_DDMMYYYY_HMS, MENU_TIMEDATE_STYLE_DDMMYYYY_HMS_AMPM },
++      { MENU_TIMEDATE_STYLE_DDMMYYYY_HM,  MENU_TIMEDATE_STYLE_DDMMYYYY_HM_AMPM },
++      { MENU_TIMEDATE_STYLE_DDMM_HM,      MENU_TIMEDATE_STYLE_DDMM_HM_AMPM },
++      { MENU_TIMEDATE_STYLE_HMS,          MENU_TIMEDATE_STYLE_HMS_AMPM },
++      { MENU_TIMEDATE_STYLE_HM,           MENU_TIMEDATE_STYLE_HM_AMPM }
++   };
++   unsigned i;
++   settings_t *settings = config_get_ptr();
++   unsigned style;
++
++   if (!settings)
++      return;
++   /* styles without a time */
++   style = h24 ? MENU_TIMEDATE_STYLE_MDYYYY_HM : MENU_TIMEDATE_STYLE_MDYYYY_HM_AMPM;
++   for (i = 0; i < ARRAY_SIZE(styles); i++)
++      if (     settings->uints.menu_timedate_style == styles[i][0]
++            || settings->uints.menu_timedate_style == styles[i][1])
++         style = styles[i][h24 ? 0 : 1];
++   settings->uints.menu_timedate_style = style;
++   command_event(CMD_EVENT_MENU_SAVE_CURRENT_CONFIG, NULL);
++}
++
++/* ---- handlers ---- */
++
++bool agsp_setting_read(rarch_setting_t *setting)
++{
++   switch (setting->enum_idx)
++   {
++      case MENU_ENUM_LABEL_LIGHT_MODE:
++         {
++            int mode = agsp_read_int(AGSP_LIGHT_MODE_SYSFS, -1);
++            if (mode >= 0)
++               agsp_st.light_mode = (mode == 1 || mode == 2) ? mode : 0;
++         }
++         return true;
++      case MENU_ENUM_LABEL_GPU_BOOST:
++         agsp_st.gpu_boost = agsp_read_int(AGSP_DIR "/gpuboost", 0) != 0;
++         return true;
++      case MENU_ENUM_LABEL_NETCFG_MODE:
++         agsp_net_load();
++         return true;
++      case MENU_ENUM_LABEL_NETCFG_CONNTYPE:
++      case MENU_ENUM_LABEL_NETCFG_IP:
++      case MENU_ENUM_LABEL_NETCFG_MASK:
++      case MENU_ENUM_LABEL_NETCFG_GW:
++      case MENU_ENUM_LABEL_NETCFG_DNS:
++      case MENU_ENUM_LABEL_NETCFG_FTP:
++         if (!agsp_net_loaded)
++            agsp_net_load();
++         return true;
++      case MENU_ENUM_LABEL_DT_YEAR:
++         agsp_st.timezone       = agsp_read_int(AGSP_NET_DIR "/tzidx", 0);
++         if (agsp_st.timezone >= AGSP_NUM_TIMEZONES)
++            agsp_st.timezone    = 0;
++         agsp_clock_set_timezone(agsp_st.timezone);
++         agsp_st.clock_autosync = !agsp_flag_file_exists(AGSP_NET_DIR, "nosync");
++         agsp_clock_refresh();
++         return true;
++      default:
++         break;
++   }
++   return false;
++}
++
++/* Answer to a yes/no question: returns true for "yes", and shows "Press Enter" again */
++static bool agsp_answered_yes(rarch_setting_t *setting)
++{
++   bool yes = *setting->value.target.unsigned_integer == AGSP_YES;
++   *setting->value.target.unsigned_integer = AGSP_ASK;
++   return yes;
++}
++
++bool agsp_setting_write(rarch_setting_t *setting)
++{
++   char buf[64];
++
++   switch (setting->enum_idx)
++   {
++      case MENU_ENUM_LABEL_MENU_FONT_COLOR_RED: /* "Menu Font Color" */
++         agsp_apply_font_color();
++         break;
++      case MENU_ENUM_LABEL_NETPLAY_CHAT_COLOR_NAME:
++      case MENU_ENUM_LABEL_NETPLAY_CHAT_COLOR_MSG:
++         agsp_apply_chat_colors();
++         break;
++
++      case MENU_ENUM_LABEL_RESTART_RETROARCH:
++         /* the firmware starts RetroArch again when it quits */
++         if (agsp_answered_yes(setting))
++            command_event(CMD_EVENT_QUIT, NULL);
++         break;
++      case MENU_ENUM_LABEL_OD_COMMANDER:
++         if (agsp_answered_yes(setting))
++         {
++            agsp_write_text("/tmp/run-commander", NULL);
++            command_event(CMD_EVENT_QUIT, NULL);
++         }
++         break;
++      case MENU_ENUM_LABEL_DELETE_SCREENSHOT:
++         if (agsp_answered_yes(setting))
++            action_delete_current_screenshot();
++         break;
++
++      case MENU_ENUM_LABEL_LIGHT_MODE:
++         {
++            unsigned mode = *setting->value.target.unsigned_integer;
++            snprintf(buf, sizeof(buf), "%d\n", agsp_light_modes[mode < 3 ? mode : 0]);
++            agsp_write_text(AGSP_LIGHT_MODE_SYSFS, buf);
++            agsp_write_text(AGSP_DIR "/lightmode", buf);
++         }
++         break;
++      case MENU_ENUM_LABEL_GPU_BOOST:
++         {
++            bool on = *setting->value.target.unsigned_integer != 0;
++            agsp_write_text(AGSP_DIR "/gpuboost", on ? "1\n" : "0\n");
++            system(on
++                  ? "/usr/bin/gpuclk on >/dev/null 2>&1"
++                  : "/usr/bin/gpuclk off >/dev/null 2>&1");
++         }
++         break;
++
++      case MENU_ENUM_LABEL_BT_PAIR:
++         if (agsp_answered_yes(setting))
++            agsp_flag_file(AGSP_BT_DIR, "pair", true);
++         break;
++      case MENU_ENUM_LABEL_BT_FORGET:
++         if (agsp_answered_yes(setting))
++            agsp_flag_file(AGSP_BT_DIR, "forget", true);
++         break;
++      case MENU_ENUM_LABEL_BT_OFF:
++         if (agsp_answered_yes(setting))
++            agsp_flag_file(AGSP_BT_DIR, "off", true);
++         break;
++
++      case MENU_ENUM_LABEL_NETCFG_CONNTYPE:
++         agsp_flag_file(AGSP_NET_DIR, "conntype_wifi", agsp_st.net_wifi != 0);
++         break;
++      case MENU_ENUM_LABEL_NETCFG_MODE:
++      case MENU_ENUM_LABEL_NETCFG_IP:
++      case MENU_ENUM_LABEL_NETCFG_MASK:
++      case MENU_ENUM_LABEL_NETCFG_GW:
++      case MENU_ENUM_LABEL_NETCFG_DNS:
++         agsp_net_save();
++         break;
++      case MENU_ENUM_LABEL_NETCFG_FTP:
++         agsp_flag_file(AGSP_NET_DIR, "noftp", agsp_st.net_ftp == 0);
++         break;
++      case MENU_ENUM_LABEL_NETCFG_APPLY:
++         if (agsp_answered_yes(setting))
++         {
++            agsp_net_save();
++            agsp_flag_file(AGSP_NET_DIR, "apply", true);
++         }
++         break;
++
++      case MENU_ENUM_LABEL_DT_YEAR:
++      case MENU_ENUM_LABEL_DT_MONTH:
++      case MENU_ENUM_LABEL_DT_DAY:
++      case MENU_ENUM_LABEL_DT_HOUR:
++      case MENU_ENUM_LABEL_DT_MINUTE:
++      case MENU_ENUM_LABEL_DT_AMPM:
++         agsp_clock_apply();
++         break;
++      case MENU_ENUM_LABEL_DT_CLOCKFMT:
++         agsp_clock_set_format(agsp_st.clock_24h != 0);
++         agsp_clock_refresh();
++         break;
++      case MENU_ENUM_LABEL_DT_TZ:
++         if (agsp_st.timezone >= AGSP_NUM_TIMEZONES)
++            agsp_st.timezone = 0;
++         mkdir(AGSP_NET_DIR, 0755);
++         snprintf(buf, sizeof(buf), "%u\n", agsp_st.timezone);
++         agsp_write_text(AGSP_NET_DIR "/tzidx", buf);
++         snprintf(buf, sizeof(buf), "%s\n", agsp_timezones[agsp_st.timezone].tz);
++         agsp_write_text(AGSP_NET_DIR "/timezone", buf);
++         agsp_clock_set_timezone(agsp_st.timezone);
++         agsp_clock_refresh();
++         break;
++      case MENU_ENUM_LABEL_DT_AUTOSYNC:
++         agsp_flag_file(AGSP_NET_DIR, "nosync", agsp_st.clock_autosync == 0);
++         break;
++      case MENU_ENUM_LABEL_DT_SYNCNOW:
++         if (agsp_answered_yes(setting))
++            agsp_flag_file(AGSP_NET_DIR, "synctime", true);
++         break;
++      default:
++         return false;
++   }
++   return true;
++}
++
++/* ---- texts ---- */
++
++size_t agsp_repr_question(rarch_setting_t *setting, char *s, size_t len)
++{
++   const char *yes = "Yes";
++   const char *no  = "No";
++
++   switch (setting->enum_idx)
++   {
++      case MENU_ENUM_LABEL_BT_PAIR:
++         yes = "Yes, start pairing";
++         no  = "No, do not pair";
++         break;
++      case MENU_ENUM_LABEL_BT_OFF:
++         yes = "Yes, turn off wireless controllers";
++         no  = "No, keep them on";
++         break;
++      case MENU_ENUM_LABEL_NETCFG_APPLY:
++         yes = "Yes, apply network settings";
++         no  = "No, keep current settings";
++         break;
++      case MENU_ENUM_LABEL_DT_SYNCNOW:
++         yes = "Yes, set the clock from the internet";
++         no  = "No, leave the clock alone";
++         break;
++      case MENU_ENUM_LABEL_RESTART_RETROARCH:
++         yes = "Yes, restart now";
++         no  = "No, stay here";
++         break;
++      case MENU_ENUM_LABEL_OD_COMMANDER:
++         yes = "Yes, open OD Commander";
++         no  = "No, stay in RetroArch";
++         break;
++      case MENU_ENUM_LABEL_DELETE_SCREENSHOT:
++         yes = "Yes, delete screenshot";
++         no  = "No, keep it";
++         break;
++      default:
++         break;
++   }
++
++   switch (*setting->value.target.unsigned_integer)
++   {
++      case AGSP_YES:
++         return strlcpy(s, yes, len);
++      case AGSP_NO:
++         return strlcpy(s, no, len);
++      default:
++         break;
++   }
++
++   switch (setting->enum_idx)
++   {
++      case MENU_ENUM_LABEL_RESTART_RETROARCH:
++      case MENU_ENUM_LABEL_OD_COMMANDER:
++         return strlcpy(s, "", len);
++      case MENU_ENUM_LABEL_BT_PAIR:
++         /* what the Bluetooth service is doing */
++         {
++            char status[96];
++            agsp_read_line("/tmp/bt.status", status, sizeof(status));
++            return strlcpy(s, status[0] ? status : "No adapter / not running", len);
++         }
++      default:
++         break;
++   }
++   return strlcpy(s, "Press Enter", len);
++}
++
++size_t agsp_repr_bt_forget(rarch_setting_t *setting, char *s, size_t len)
++{
++   switch (*setting->value.target.unsigned_integer)
++   {
++      case AGSP_YES:
++         return strlcpy(s, "Yes, forget all controllers", len);
++      case AGSP_NO:
++         return strlcpy(s, "No, keep my controllers", len);
++   }
++   return strlcpy(s, "Press Enter", len);
++}
++
++size_t agsp_repr_light_mode(rarch_setting_t *setting, char *s, size_t len)
++{
++   static const char *const names[3] = {"RGB", "White", "Orange"};
++   unsigned i = setting ? *setting->value.target.unsigned_integer : 0;
++   return strlcpy(s, names[i < 3 ? i : 0], len);
++}
++
++size_t agsp_repr_on_off(rarch_setting_t *setting, char *s, size_t len)
++{
++   return strlcpy(s, (setting && *setting->value.target.unsigned_integer) ? "On" : "Off", len);
++}
++
++size_t agsp_repr_net_conntype(rarch_setting_t *setting, char *s, size_t len)
++{
++   return strlcpy(s, *setting->value.target.unsigned_integer ? "Wi-Fi" : "Ethernet (wired)", len);
++}
++
++size_t agsp_repr_net_status(rarch_setting_t *setting, char *s, size_t len)
++{
++   char status[96];
++   agsp_read_line("/tmp/net.status", status, sizeof(status));
++   return strlcpy(s, status[0] ? status : "No adapter / not connected", len);
++}
++
++size_t agsp_repr_net_mode(rarch_setting_t *setting, char *s, size_t len)
++{
++   return strlcpy(s, *setting->value.target.unsigned_integer ? "Static" : "DHCP (automatic)", len);
++}
++
++size_t agsp_repr_date(rarch_setting_t *setting, char *s, size_t len)
++{
++   return snprintf(s, len, "%02u/%02u/%04u", agsp_st.month, agsp_st.day, agsp_st.year);
++}
++
++size_t agsp_repr_month(rarch_setting_t *setting, char *s, size_t len)
++{
++   static const char *const names[12] = {
++      "January", "February", "March", "April", "May", "June", "July",
++      "August", "September", "October", "November", "December" };
++   unsigned i = *setting->value.target.unsigned_integer;
++   return strlcpy(s, (i >= 1 && i <= 12) ? names[i - 1] : "?", len);
++}
++
++size_t agsp_repr_time(rarch_setting_t *setting, char *s, size_t len)
++{
++   if (agsp_st.clock_24h)
++      return snprintf(s, len, "%02u:%02u", agsp_st.hour, agsp_st.minute);
++   return snprintf(s, len, "%u:%02u %s", agsp_st.hour, agsp_st.minute, agsp_st.pm ? "PM" : "AM");
++}
++
++size_t agsp_repr_two_digits(rarch_setting_t *setting, char *s, size_t len)
++{
++   return snprintf(s, len, "%02u", *setting->value.target.unsigned_integer);
++}
++
++size_t agsp_repr_ampm(rarch_setting_t *setting, char *s, size_t len)
++{
++   return strlcpy(s, *setting->value.target.unsigned_integer ? "PM" : "AM", len);
++}
++
++size_t agsp_repr_clock_format(rarch_setting_t *setting, char *s, size_t len)
++{
++   return strlcpy(s, *setting->value.target.unsigned_integer ? "24-hour" : "12-hour (AM/PM)", len);
++}
++
++size_t agsp_repr_timezone(rarch_setting_t *setting, char *s, size_t len)
++{
++   unsigned i = *setting->value.target.unsigned_integer;
++   return strlcpy(s, agsp_timezones[i < AGSP_NUM_TIMEZONES ? i : 0].name, len);
++}
++
++/* ================================================================================================================ */
++/* Number editors                                                                                                   */
++/* ================================================================================================================ */
++
++enum agsp_editor_type
++{
++   AGSP_EDITOR_NONE = 0,
++   AGSP_EDITOR_IP,
++   AGSP_EDITOR_DATE,
++   AGSP_EDITOR_TIME_12H,
++   AGSP_EDITOR_TIME_24H
++};
++
++static struct
++{
++   enum agsp_editor_type type;
++   int fields;
++   int cur;
++   int val[4];
++   int min[4];
++   int max[4];
++   char title[96];
++   char label[96];            /* the setting that gets the result (IP) */
++} agsp_editor;
++
++bool agsp_editor_is_open(void)
++{
++   return agsp_editor.type != AGSP_EDITOR_NONE;
++}
++
++static bool agsp_parse_ip(const char *s, int val[4])
++{
++   int used = 0;
++   return sscanf(s, "%d.%d.%d.%d%n", &val[0], &val[1], &val[2], &val[3], &used) == 4 && s[used] == '\0';
++}
++
++int agsp_action_nothing(rarch_setting_t *setting, size_t idx, bool wraparound)
++{
++   return 0;
++}
++
++int agsp_action_ok_ip(rarch_setting_t *setting, size_t idx, bool wraparound)
++{
++   int i;
++   int val[4] = {0};
++
++   if (!setting || !setting->value.target.string)
++      return -1;
++   /* a host name: use the keyboard */
++   if (setting->value.target.string[0] && !agsp_parse_ip(setting->value.target.string, val))
++      return setting_generic_action_ok_linefeed(setting, idx, wraparound);
++
++   memset(&agsp_editor, 0, sizeof(agsp_editor));
++   agsp_editor.type      = AGSP_EDITOR_IP;
++   agsp_editor.fields    = 4;
++   for (i = 0; i < 4; i++)
++   {
++      agsp_editor.val[i] = val[i] & 0xff;
++      agsp_editor.max[i] = 255;
++   }
++   strlcpy(agsp_editor.title, setting->short_description, sizeof(agsp_editor.title));
++   strlcpy(agsp_editor.label, setting->name,              sizeof(agsp_editor.label));
++   return 0;
++}
++
++static void agsp_editor_open(enum agsp_editor_type type, const char *title, int v0, int v1, int v2)
++{
++   static const int limits[3][3][2] = {
++      { { 1, 12 }, { 1, 31 }, { 2024, 2099 } },
++      { { 1, 12 }, { 0, 59 }, { 0, 1 } },
++      { { 0, 23 }, { 0, 59 }, { 0, 0 } }
++   };
++   int i;
++
++   memset(&agsp_editor, 0, sizeof(agsp_editor));
++   agsp_editor.type      = type;
++   agsp_editor.fields    = type == AGSP_EDITOR_TIME_24H ? 2 : 3;
++   agsp_editor.val[0]    = v0;
++   agsp_editor.val[1]    = v1;
++   agsp_editor.val[2]    = v2;
++   for (i = 0; i < agsp_editor.fields; i++)
++   {
++      agsp_editor.min[i] = limits[type - AGSP_EDITOR_DATE][i][0];
++      agsp_editor.max[i] = limits[type - AGSP_EDITOR_DATE][i][1];
++      if (agsp_editor.val[i] < agsp_editor.min[i] || agsp_editor.val[i] > agsp_editor.max[i])
++         agsp_editor.val[i] = agsp_editor.min[i];
++   }
++   strlcpy(agsp_editor.title, title, sizeof(agsp_editor.title));
++}
++
++int agsp_action_ok_date(rarch_setting_t *setting, size_t idx, bool wraparound)
++{
++   agsp_clock_refresh();
++   agsp_editor_open(AGSP_EDITOR_DATE, "Set Date", agsp_st.month, agsp_st.day, agsp_st.year);
++   return 0;
++}
++
++int agsp_action_ok_time(rarch_setting_t *setting, size_t idx, bool wraparound)
++{
++   agsp_clock_refresh();
++   agsp_editor_open(agsp_st.clock_24h ? AGSP_EDITOR_TIME_24H : AGSP_EDITOR_TIME_12H,
++         "Set Time", agsp_st.hour, agsp_st.minute, agsp_st.pm);
++   return 0;
++}
++
++void agsp_editor_text(char *s, size_t len)
++{
++   int i;
++   const char *sep;
++   char field[4][24];
++   char body[96];
++
++   for (i = 0; i < agsp_editor.fields; i++)
++   {
++      char num[16];
++      int val = agsp_editor.val[i];
++      switch (agsp_editor.type)
++      {
++         case AGSP_EDITOR_DATE:
++            snprintf(num, sizeof(num), i == 2 ? "%04d" : "%02d", val);
++            break;
++         case AGSP_EDITOR_TIME_12H:
++            if (i == 2)
++               strlcpy(num, val ? "PM" : "AM", sizeof(num));
++            else
++               snprintf(num, sizeof(num), i == 1 ? "%02d" : "%d", val);
++            break;
++         case AGSP_EDITOR_TIME_24H:
++            snprintf(num, sizeof(num), "%02d", val);
++            break;
++         default:
++            snprintf(num, sizeof(num), "%d", val);
++            break;
++      }
++      snprintf(field[i], sizeof(field[i]), i == agsp_editor.cur ? "< %s >" : "%s", num);
++   }
++
++   switch (agsp_editor.type)
++   {
++      case AGSP_EDITOR_DATE:
++         sep = "  /  ";
++         break;
++      case AGSP_EDITOR_IP:
++         sep = "  .  ";
++         break;
++      default:
++         sep = "  :  ";
++         break;
++   }
++
++   body[0] = '\0';
++   for (i = 0; i < agsp_editor.fields; i++)
++   {
++      if (i)
++         strlcat(body, (i == 2 && agsp_editor.type == AGSP_EDITOR_TIME_12H) ? "    " : sep, sizeof(body));
++      strlcat(body, field[i], sizeof(body));
++   }
++
++   snprintf(s, len, "%s\n\n%s\n\nLeft/Right: Select    Up/Down: Change    OK: Accept    Back: Cancel",
++         agsp_editor.title, body);
++}
++
++/* wraps around at the limits */
++static void agsp_editor_step(int step)
++{
++   int cur   = agsp_editor.cur;
++   int range = agsp_editor.max[cur] - agsp_editor.min[cur] + 1;
++   int pos   = (agsp_editor.val[cur] - agsp_editor.min[cur] + step) % range;
++   if (pos < 0)
++      pos   += range;
++   agsp_editor.val[cur] = agsp_editor.min[cur] + pos;
++}
++
++void agsp_editor_action(unsigned action)
++{
++   /* L/R move faster where that is useful: IP numbers, minutes and years */
++   int fast =   agsp_editor.type == AGSP_EDITOR_IP
++            || (agsp_editor.type == AGSP_EDITOR_DATE ? agsp_editor.cur == 2 : agsp_editor.cur == 1)
++      ? 10 : 1;
++
++   switch (action)
++   {
++      case MENU_ACTION_UP:
++         agsp_editor_step(1);
++         break;
++      case MENU_ACTION_DOWN:
++         agsp_editor_step(-1);
++         break;
++      case MENU_ACTION_SCROLL_UP:
++         agsp_editor_step(fast);
++         break;
++      case MENU_ACTION_SCROLL_DOWN:
++         agsp_editor_step(-fast);
++         break;
++      case MENU_ACTION_LEFT:
++         agsp_editor.cur = (agsp_editor.cur + agsp_editor.fields - 1) % agsp_editor.fields;
++         break;
++      case MENU_ACTION_RIGHT:
++         agsp_editor.cur = (agsp_editor.cur + 1) % agsp_editor.fields;
++         break;
++      case MENU_ACTION_OK:
++         {
++            enum agsp_editor_type type = agsp_editor.type;
++            agsp_editor.type           = AGSP_EDITOR_NONE;
++            if (type == AGSP_EDITOR_IP)
++            {
++               char ip[20];
++               snprintf(ip, sizeof(ip), "%d.%d.%d.%d",
++                     agsp_editor.val[0], agsp_editor.val[1], agsp_editor.val[2], agsp_editor.val[3]);
++               menu_setting_set_string(agsp_editor.label, ip);
++            }
++            else
++            {
++               if (type == AGSP_EDITOR_DATE)
++               {
++                  agsp_st.month  = agsp_editor.val[0];
++                  agsp_st.day    = agsp_editor.val[1];
++                  agsp_st.year   = agsp_editor.val[2];
++               }
++               else
++               {
++                  agsp_st.hour   = agsp_editor.val[0];
++                  agsp_st.minute = agsp_editor.val[1];
++                  if (type == AGSP_EDITOR_TIME_12H)
++                     agsp_st.pm  = agsp_editor.val[2];
++               }
++               agsp_clock_apply();
++            }
++         }
++         break;
++      case MENU_ACTION_CANCEL:
++         agsp_editor.type = AGSP_EDITOR_NONE;
++         break;
++      default:
++         break;
++   }
++}
++
++/* ================================================================================================================ */
++/* Live preview                                                                                                     */
++/* ================================================================================================================ */
++
++static struct
++{
++   rarch_setting_t *setting;  /* NULL: nothing is being previewed */
++   uint32_t u;
++   float f;
++   bool b;
++} agsp_preview;
++
++rarch_setting_t *agsp_preview_setting(float *f, uint32_t *u)
++{
++   enum msg_hash_enums idx;
++   struct item_file *item;
++   rarch_setting_t *setting;
++   struct menu_state *menu_st = menu_state_get_ptr();
++   menu_list_t *menu_list     = menu_st->entries.list;
++   file_list_t *list          = menu_list ? MENU_LIST_GET_SELECTION(menu_list, 0) : NULL;
++
++   if (     !list || menu_st->selection_ptr >= list->size
++         || list->list[0].type < MENU_SETTING_DROPDOWN_ITEM
++         || list->list[0].type > MENU_SETTING_DROPDOWN_SETTING_UINT_ITEM_SPECIAL)
++      return NULL;
++   item = &list->list[menu_st->selection_ptr];
++   if (!item->label)
++      return NULL;
++
++   idx  = (enum msg_hash_enums)strtol(item->label, NULL, 10);
++   switch (idx)
++   {
++      case MENU_ENUM_LABEL_MENU_SCALE_FACTOR:
++      case MENU_ENUM_LABEL_MENU_WALLPAPER_OPACITY:
++      case MENU_ENUM_LABEL_XMB_ALPHA_FACTOR:
++      case MENU_ENUM_LABEL_MENU_FONT_COLOR_RED:
++      case MENU_ENUM_LABEL_XMB_SHADOWS_ENABLE:
++      case MENU_ENUM_LABEL_XMB_MENU_COLOR_THEME:
++         break;
++      default:
++         return NULL;
++   }
++   if (!(setting = menu_setting_find_enum(idx)))
++      return NULL;
++   *u   = (uint32_t)item->directory_ptr;
++   *f   = item->path ? (float)strtod(item->path, NULL) : 0.0f;
++   return setting;
++}
++
++void agsp_preview_accept(void)
++{
++   agsp_preview.setting = NULL;
++}
++
++static void agsp_preview_set(rarch_setting_t *setting, uint32_t u, float f, bool b)
++{
++   switch (setting->type)
++   {
++      case ST_BOOL:
++         *setting->value.target.boolean          = b;
++         break;
++      case ST_FLOAT:
++         *setting->value.target.fraction         = f;
++         break;
++      case ST_UINT:
++         *setting->value.target.unsigned_integer = u;
++         break;
++      default:
++         return;
++   }
++   if (setting->change_handler)
++      setting->change_handler(setting);
++}
++
++void agsp_preview_update(unsigned action)
++{
++   float f                  = 0.0f;
++   uint32_t u               = 0;
++   rarch_setting_t *setting = agsp_preview_setting(&f, &u);
++
++   if (!setting)
++   {
++      /* the list was closed without a choice */
++      if (agsp_preview.setting)
++         agsp_preview_set(agsp_preview.setting, agsp_preview.u, agsp_preview.f, agsp_preview.b);
++      agsp_preview.setting  = NULL;
++      return;
++   }
++
++   if (!agsp_preview.setting)
++   {
++      agsp_preview.setting  = setting;
++      agsp_preview.u        = setting->type == ST_UINT  ? *setting->value.target.unsigned_integer : 0;
++      agsp_preview.f        = setting->type == ST_FLOAT ? *setting->value.target.fraction         : 0.0f;
++      agsp_preview.b        = setting->type == ST_BOOL  ? *setting->value.target.boolean          : false;
++   }
++
++   if (action != MENU_ACTION_NOOP)
++      agsp_preview_set(setting, u, f, u != 0);
++}
++
++/* ================================================================================================================ */
++/* On-screen keyboard                                                                                               */
++/* ================================================================================================================ */
++
++#define K(n, s)      { n, s, 1.0f, 'c' }
++#define KS(n)        { n, n, 1.0f, 'c' }
++
++static const struct agsp_osk_key agsp_osk_letters[AGSP_OSK_ROWS][AGSP_OSK_KEYS] = {
++   { KS("1"), KS("2"), KS("3"), KS("4"), KS("5"), KS("6"), KS("7"), KS("8"), KS("9"), KS("0"), { "Delete", "Delete", 2.0f, 'd' } },
++   { K("q", "Q"), K("w", "W"), K("e", "E"), K("r", "R"), K("t", "T"), K("y", "Y"), K("u", "U"), K("i", "I"), K("o", "O"), K("p", "P"),
++      { "<", "<", 1.0f, 'L' }, { ">", ">", 1.0f, 'R' } },
++   { { "Shift", "Shift", 2.0f, 'h' }, K("a", "A"), K("s", "S"), K("d", "D"), K("f", "F"), K("g", "G"), K("h", "H"), K("j", "J"), K("k", "K"), K("l", "L"), KS("'") },
++   { { "#+=", "#+=", 2.0f, 'y' }, K("z", "Z"), K("x", "X"), K("c", "C"), K("v", "V"), K("b", "B"), K("n", "N"), K("m", "M"), KS(","), KS("."), KS("?") },
++   { { "Space", "Space", 8.0f, 's' }, { "Enter", "Enter", 4.0f, 'e' } }
++};
++
++static const struct agsp_osk_key agsp_osk_symbols[AGSP_OSK_ROWS][AGSP_OSK_KEYS] = {
++   { KS("1"), KS("2"), KS("3"), KS("4"), KS("5"), KS("6"), KS("7"), KS("8"), KS("9"), KS("0"), { "Delete", "Delete", 2.0f, 'd' } },
++   { KS("!"), KS("@"), KS("#"), KS("$"), KS("%"), KS("^"), KS("&"), KS("*"), KS("("), KS(")"),
++      { "<", "<", 1.0f, 'L' }, { ">", ">", 1.0f, 'R' } },
++   { { "~", "~", 2.0f, 'c' }, KS("-"), KS("_"), KS("="), KS("+"), KS("["), KS("]"), KS("{"), KS("}"), KS("|"), KS("\\") },
++   { { "abc", "abc", 2.0f, 'y' }, KS("/"), KS(":"), KS(";"), KS("\""), KS("'"), KS(","), KS("."), KS("?"), KS("<"), KS(">") },
++   { { "Space", "Space", 8.0f, 's' }, { "Enter", "Enter", 4.0f, 'e' } }
++};
++
++#undef K
++#undef KS
++
++agsp_osk_t agsp_osk = { 1, 0, AGSP_OSK_LOWER };
++
++enum agsp_pad_type
++{
++   AGSP_PAD_PLAYSTATION = 0,  /* old PlayStation pads */
++   AGSP_PAD_PLAYSTATION4,     /* DualShock 4, DualSense */
++   AGSP_PAD_XBOX,             /* and everything else */
++   AGSP_PAD_NINTENDO,
++   AGSP_PAD_ATARI
++};
++
++static int agsp_osk_pad_port  = -1;
++static int agsp_osk_pad_type  = AGSP_PAD_PLAYSTATION;
++static unsigned agsp_osk_ok_btn     = RETRO_DEVICE_ID_JOYPAD_A;
++static unsigned agsp_osk_cancel_btn = RETRO_DEVICE_ID_JOYPAD_B;
++
++const struct agsp_osk_key *agsp_osk_row(int mode, int row)
++{
++   return mode == AGSP_OSK_SYMBOLS ? agsp_osk_symbols[row] : agsp_osk_letters[row];
++}
++
++int agsp_osk_row_keys(int mode, int row)
++{
++   int n = 0;
++   const struct agsp_osk_key *keys = agsp_osk_row(mode, row);
++   while (n < AGSP_OSK_KEYS && keys[n].normal)
++      n++;
++   return n;
++}
++
++float agsp_osk_key_x(int mode, int row, int key)
++{
++   int i;
++   float total                     = 0.0f;
++   float left                      = 0.0f;
++   const struct agsp_osk_key *keys = agsp_osk_row(mode, row);
++   int n                           = agsp_osk_row_keys(mode, row);
++
++   for (i = 0; i < n; i++)
++   {
++      if (i < key)
++         left                     += keys[i].width;
++      total                       += keys[i].width;
++   }
++   return left + keys[key].width * 0.5f - total * 0.5f;
++}
++
++void agsp_osk_reset(bool opened)
++{
++   agsp_osk.row  = 1;
++   agsp_osk.key  = 0;
++   agsp_osk.mode = AGSP_OSK_LOWER;
++   if (opened)
++      agsp_osk_pad_port = -1;
++}
++
++/* Which controller is being used? Its buttons are named in the help line. */
++static void agsp_osk_find_pad(void)
++{
++   static const struct { const char *text; int type; } names[] = {
++      { "atari gamestation",   AGSP_PAD_ATARI },
++      { "nintendo",            AGSP_PAD_NINTENDO },
++      { "pro controller",      AGSP_PAD_NINTENDO },
++      { "joy-con",             AGSP_PAD_NINTENDO },
++      { "switch",              AGSP_PAD_NINTENDO },
++      { "dualsense",           AGSP_PAD_PLAYSTATION4 },
++      { "ps5",                 AGSP_PAD_PLAYSTATION4 },
++      { "ps4",                 AGSP_PAD_PLAYSTATION4 },
++      { "dualshock 4",         AGSP_PAD_PLAYSTATION4 },
++      { "wireless controller", AGSP_PAD_PLAYSTATION4 },
++      { "playstation",         AGSP_PAD_PLAYSTATION },
++      { "ps3",                 AGSP_PAD_PLAYSTATION },
++      { "sony",                AGSP_PAD_PLAYSTATION },
++      { "sixaxis",             AGSP_PAD_PLAYSTATION },
++      { "dualshock",           AGSP_PAD_PLAYSTATION }
++   };
++   unsigned d, i, b;
++   char name[128];
++   const char *found              = NULL;
++   uint16_t vid;
++   input_driver_state_t *input_st = input_state_get_ptr();
++   const input_device_driver_t *drv[2];
++
++   drv[0]                         = input_st->primary_joypad;
++   drv[1]                         = input_st->secondary_joypad;
++
++   /* the one with a pressed button ... */
++   for (d = 0; d < 2; d++)
++      for (i = 0; drv[d] && drv[d]->button && i < MAX_USERS; i++)
++         for (b = 0; b < 16; b++)
++            if (drv[d]->button(i, b))
++            {
++               agsp_osk_pad_port  = i;
++               goto have_port;
++            }
++   /* ... or the first one */
++   for (d = 0; d < 2 && agsp_osk_pad_port < 0; d++)
++      for (i = 0; drv[d] && drv[d]->name && i < MAX_USERS; i++)
++         if (!string_is_empty(drv[d]->name(i)))
++         {
++            agsp_osk_pad_port     = i;
++            break;
++         }
++
++have_port:
++   if (agsp_osk_pad_port < 0)
++      return;
++   for (d = 0; d < 2 && !found; d++)
++      if (drv[d] && drv[d]->name)
++         found                    = drv[d]->name(agsp_osk_pad_port);
++   strlcpy(name, found ? found : "", sizeof(name));
++   string_to_lower(name);
++
++   vid                            = input_config_get_device_vid(agsp_osk_pad_port);
++   agsp_osk_pad_type              = AGSP_PAD_XBOX;
++   for (i = 0; i < ARRAY_SIZE(names); i++)
++      if (strstr(name, names[i].text))
++      {
++         agsp_osk_pad_type        = names[i].type;
++         return;
++      }
++   if (vid == 0x057e)
++      agsp_osk_pad_type           = AGSP_PAD_NINTENDO;
++   else if (vid == 0x054c)
++      agsp_osk_pad_type           = AGSP_PAD_PLAYSTATION;
++}
++
++static const char *agsp_osk_button_name(unsigned btn)
++{
++   /* bottom, right, left, top */
++   static const char *const face[3][4] = {
++      { "Cross", "Circle", "Square", "Triangle" },
++      { "A", "B", "X", "Y" },
++      { "B", "A", "Y", "X" }
++   };
++   int type = agsp_osk_pad_type;
++   const char *const *names = face[type <= AGSP_PAD_PLAYSTATION4 ? 0 : type == AGSP_PAD_NINTENDO ? 2 : 1];
++
++   switch (btn)
++   {
++      case RETRO_DEVICE_ID_JOYPAD_B:
++         return names[0];
++      case RETRO_DEVICE_ID_JOYPAD_A:
++         return names[1];
++      case RETRO_DEVICE_ID_JOYPAD_Y:
++         return names[2];
++      case RETRO_DEVICE_ID_JOYPAD_X:
++         return names[3];
++      case RETRO_DEVICE_ID_JOYPAD_L:
++         return type <= AGSP_PAD_PLAYSTATION4 ? "L1" : type == AGSP_PAD_NINTENDO ? "L" : "LB";
++      case RETRO_DEVICE_ID_JOYPAD_R:
++         return type <= AGSP_PAD_PLAYSTATION4 ? "R1" : type == AGSP_PAD_NINTENDO ? "R" : "RB";
++      case RETRO_DEVICE_ID_JOYPAD_START:
++         switch (type)
++         {
++            case AGSP_PAD_PLAYSTATION4:
++               return "Options";
++            case AGSP_PAD_XBOX:
++               return "Menu";
++            case AGSP_PAD_NINTENDO:
++               return "+";
++         }
++         return "Start";
++   }
++   return "?";
++}
++
++void agsp_osk_hint(char *s, size_t len)
++{
++   if (agsp_osk_pad_type == AGSP_PAD_ATARI)
++      snprintf(s, len, "%s: Enter Key    Trigger: Delete    Start: Enter    %s: Cancel",
++            agsp_osk_button_name(agsp_osk_ok_btn),
++            agsp_osk_button_name(agsp_osk_cancel_btn));
++   else
++      snprintf(s, len, "%s: Enter Key    %s: Delete    %s: Space    %s / %s: Cursor    %s: Enter    %s: Cancel",
++            agsp_osk_button_name(agsp_osk_ok_btn),
++            agsp_osk_button_name(RETRO_DEVICE_ID_JOYPAD_Y),
++            agsp_osk_button_name(RETRO_DEVICE_ID_JOYPAD_X),
++            agsp_osk_button_name(RETRO_DEVICE_ID_JOYPAD_L),
++            agsp_osk_button_name(RETRO_DEVICE_ID_JOYPAD_R),
++            agsp_osk_button_name(RETRO_DEVICE_ID_JOYPAD_START),
++            agsp_osk_button_name(agsp_osk_cancel_btn));
++}
++
++static void agsp_osk_send(unsigned c)
++{
++   input_keyboard_event(true, c, c, 0, RETRO_DEVICE_KEYBOARD);
++}
++
++static void agsp_osk_cursor(int dir)
++{
++   struct input_keyboard_line *line = &input_state_get_ptr()->keyboard_line;
++   if (dir < 0 && line->ptr > 0)
++      line->ptr--;
++   else if (dir > 0 && line->ptr < line->size)
++      line->ptr++;
++}
++
++/* up or down: go to the key that is nearest */
++static void agsp_osk_move_row(int dir)
++{
++   int i, n;
++   int best   = 0;
++   float dist = 1.0e9f;
++   int row    = agsp_osk.row + dir;
++   float x    = agsp_osk_key_x(agsp_osk.mode, agsp_osk.row, agsp_osk.key);
++
++   if (row < 0 || row >= AGSP_OSK_ROWS)
++      return;
++   n          = agsp_osk_row_keys(agsp_osk.mode, row);
++   for (i = 0; i < n; i++)
++   {
++      float d = fabsf(agsp_osk_key_x(agsp_osk.mode, row, i) - x);
++      if (d < dist)
++      {
++         dist = d;
++         best = i;
++      }
++   }
++   agsp_osk.row = row;
++   agsp_osk.key = best;
++}
++
++void agsp_osk_event(input_bits_t *held, input_bits_t *pressed, unsigned ok_btn, unsigned cancel_btn)
++{
++   input_driver_state_t *input_st = input_state_get_ptr();
++
++   agsp_osk_ok_btn                = ok_btn;
++   agsp_osk_cancel_btn            = cancel_btn;
++   agsp_osk_find_pad();
++
++   if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_LEFT) && agsp_osk.key > 0)
++      agsp_osk.key--;
++   if (     BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_RIGHT)
++         && agsp_osk.key < agsp_osk_row_keys(agsp_osk.mode, agsp_osk.row) - 1)
++      agsp_osk.key++;
++   if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_UP))
++      agsp_osk_move_row(-1);
++   else if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_DOWN))
++      agsp_osk_move_row(1);
++   agsp_osk.key = MIN(agsp_osk.key, agsp_osk_row_keys(agsp_osk.mode, agsp_osk.row) - 1);
++
++   /* L: cursor to the left, or with Y: clear the line */
++   if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_L))
++   {
++      if (BIT256_GET_PTR(held, RETRO_DEVICE_ID_JOYPAD_Y))
++         input_keyboard_line_clear(input_st);
++      else
++         agsp_osk_cursor(-1);
++   }
++   /* R: cursor to the right. This is the trigger of the Atari joystick, which has few buttons: delete */
++   if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_R))
++   {
++      if (agsp_osk_pad_type == AGSP_PAD_ATARI)
++         agsp_osk_send('\x7f');
++      else
++         agsp_osk_cursor(1);
++   }
++
++   if (BIT256_GET_PTR(pressed, ok_btn))
++   {
++      const struct agsp_osk_key *key = &agsp_osk_row(agsp_osk.mode, agsp_osk.row)[agsp_osk.key];
++      switch (key->type)
++      {
++         case 'c':
++            agsp_osk_send((uint8_t)(agsp_osk.mode == AGSP_OSK_UPPER ? key->shifted : key->normal)[0]);
++            break;
++         case 'd':
++            agsp_osk_send('\x7f');
++            break;
++         case 'e':
++            agsp_osk_send('\n');
++            break;
++         case 's':
++            agsp_osk_send(' ');
++            break;
++         case 'h':
++            agsp_osk.mode = agsp_osk.mode == AGSP_OSK_LOWER ? AGSP_OSK_UPPER : AGSP_OSK_LOWER;
++            break;
++         case 'y':
++            agsp_osk.key  = 0;
++            agsp_osk.mode = agsp_osk.mode == AGSP_OSK_SYMBOLS ? AGSP_OSK_LOWER : AGSP_OSK_SYMBOLS;
++            break;
++         case 'L':
++            agsp_osk_cursor(-1);
++            break;
++         case 'R':
++            agsp_osk_cursor(1);
++            break;
++      }
++   }
++
++   /* close without text */
++   if (     BIT256_GET_PTR(pressed, cancel_btn)
++         || BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_SELECT))
++   {
++      input_keyboard_line_clear(input_st);
++      agsp_osk_send('\n');
++   }
++   if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_Y))
++      agsp_osk_send('\x7f');
++   if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_X))
++      agsp_osk_send(' ');
++   if (BIT256_GET_PTR(pressed, RETRO_DEVICE_ID_JOYPAD_START))
++      agsp_osk_send('\n');
++
++   BIT256_CLEAR_ALL_PTR(pressed);
++}
+diff --git a/menu/menu_agsp.h b/menu/menu_agsp.h
+new file mode 100644
+index 0000000..3627e91
+--- /dev/null
++++ b/menu/menu_agsp.h
+@@ -0,0 +1,178 @@
++/*  RetroArch - A frontend for libretro.
++ *
++ *  Menu additions for the Atari GameStation Pro firmware: console settings (LED, GPU clock, Bluetooth, network, clock),
++ *  the number editors for IP addresses, date and time, the on-screen keyboard and colour names.
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ */
++
++#ifndef __MENU_AGSP_H
++#define __MENU_AGSP_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <boolean.h>
++#include <retro_common_api.h>
++
++#include "../configuration.h"
++#include "../setting_list.h"
++#include "../input/input_types.h"
++
++RETRO_BEGIN_DECLS
++
++/* ---- colours ---- */
++
++#define AGSP_NUM_COLORS       30
++#define AGSP_NUM_XMB_COLORS   10
++
++struct agsp_color
++{
++   const char *name;
++   uint8_t r, g, b;
++};
++
++extern const struct agsp_color agsp_colors[AGSP_NUM_COLORS];
++/* colour themes that follow after RetroArch's own */
++extern const struct agsp_color agsp_xmb_colors[AGSP_NUM_XMB_COLORS];
++
++void agsp_apply_font_color(void);
++void agsp_apply_chat_colors(void);
++
++/* Values this firmware does not let the user change */
++void agsp_lock_settings(settings_t *settings);
++
++/* ---- console settings ---- */
++
++/* a question with the answers yes and no; AGSP_ASK is shown as "Press Enter" */
++#define AGSP_NO   0
++#define AGSP_YES  1
++#define AGSP_ASK  2
++
++typedef struct
++{
++   unsigned od_commander;
++   unsigned restart;
++   unsigned delete_screenshot;
++   unsigned bt_pair;
++   unsigned bt_forget;
++   unsigned bt_off;
++   unsigned net_apply;
++   unsigned clock_sync_now;
++
++   unsigned light_mode;       /* 0: RGB, 1: white, 2: orange */
++   unsigned gpu_boost;
++
++   unsigned net_wifi;         /* preferred connection */
++   unsigned net_status;
++   unsigned net_static;
++   char net_ip[32];
++   char net_mask[32];
++   char net_gateway[32];
++   char net_dns[32];
++   unsigned net_ftp;
++
++   int month, day, year;
++   int hour, minute;
++   int pm;
++   int clock_24h;
++   unsigned timezone;
++   unsigned clock_autosync;
++} agsp_state_t;
++
++extern agsp_state_t agsp_st;
++
++#define AGSP_NUM_TIMEZONES 16
++
++/* Called from the handlers in menu_setting.c; true if the setting is one of ours */
++bool agsp_setting_read(rarch_setting_t *setting);
++bool agsp_setting_write(rarch_setting_t *setting);
++
++size_t agsp_repr_question(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_bt_forget(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_light_mode(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_on_off(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_net_conntype(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_net_status(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_net_mode(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_date(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_month(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_time(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_two_digits(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_ampm(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_clock_format(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_timezone(rarch_setting_t *setting, char *s, size_t len);
++size_t agsp_repr_color(rarch_setting_t *setting, char *s, size_t len);
++
++int agsp_action_nothing(rarch_setting_t *setting, size_t idx, bool wraparound);
++int agsp_action_ok_ip(rarch_setting_t *setting, size_t idx, bool wraparound);
++int agsp_action_ok_date(rarch_setting_t *setting, size_t idx, bool wraparound);
++int agsp_action_ok_time(rarch_setting_t *setting, size_t idx, bool wraparound);
++
++/* menu_setting.c: write a string setting as if the user had typed it in */
++void menu_setting_set_string(const char *label, const char *value);
++int setting_generic_action_ok_linefeed(rarch_setting_t *setting, size_t idx, bool wraparound);
++
++/* ---- number editors ---- */
++
++/* An editor is open: the menu shows agsp_editor_text() in a message box and sends all actions to
++ * agsp_editor_action() */
++bool agsp_editor_is_open(void);
++void agsp_editor_text(char *s, size_t len);
++void agsp_editor_action(unsigned action);
++
++/* ---- live preview of drop-down lists ----
++ * Some look-and-feel settings change while the user moves through their drop-down list and return to the old value if
++ * the list is left without a choice. */
++
++/* the setting whose drop-down list is on the screen and the selected value, or NULL */
++rarch_setting_t *agsp_preview_setting(float *f, uint32_t *u);
++/* after every menu action */
++void agsp_preview_update(unsigned action);
++/* the user chose a value: do not go back to the old one */
++void agsp_preview_accept(void);
++
++/* ---- on-screen keyboard ---- */
++
++#define AGSP_OSK_ROWS   5
++#define AGSP_OSK_KEYS   13
++
++enum agsp_osk_mode
++{
++   AGSP_OSK_LOWER = 0,
++   AGSP_OSK_UPPER,
++   AGSP_OSK_SYMBOLS
++};
++
++struct agsp_osk_key
++{
++   const char *normal;
++   const char *shifted;
++   float width;               /* in units of a letter key */
++   char type;                 /* c: character, d: delete, e: enter, s: space, h: shift, y: other page, L/R: cursor */
++};
++
++typedef struct
++{
++   int row;
++   int key;
++   int mode;                  /* enum agsp_osk_mode */
++} agsp_osk_t;
++
++extern agsp_osk_t agsp_osk;
++
++const struct agsp_osk_key *agsp_osk_row(int mode, int row);
++int agsp_osk_row_keys(int mode, int row);
++/* centre of a key, measured from the middle of its row */
++float agsp_osk_key_x(int mode, int row, int key);
++
++void agsp_osk_reset(bool opened);
++/* handles all controller input while the keyboard is open */
++void agsp_osk_event(input_bits_t *held, input_bits_t *pressed, unsigned ok_btn, unsigned cancel_btn);
++/* help line, with the button names of the controller in use */
++void agsp_osk_hint(char *s, size_t len);
++
++RETRO_END_DECLS
++
++#endif
+diff --git a/menu/menu_cbs.h b/menu/menu_cbs.h
+index 2543bdb..c2efca5 100644
+--- a/menu/menu_cbs.h
++++ b/menu/menu_cbs.h
+@@ -264,6 +264,9 @@ int action_cancel_pop_default(const char *path,
+ int action_cancel_pop_with_new_pos(const char *path,
+       const char *label, unsigned type, size_t idx, size_t new_idx);
+ 
++/* AGSP: delete the screenshot that is selected in the images list, and its playlist entry */
++int action_delete_current_screenshot(void);
++
+ int generic_action_ok_displaylist_push(const char *path, const char *new_path,
+       const char *label, unsigned type, size_t idx, size_t entry_idx,
+       unsigned action_type);
+diff --git a/menu/menu_defines.h b/menu/menu_defines.h
+index 27704d0..ba98ad6 100644
+--- a/menu/menu_defines.h
++++ b/menu/menu_defines.h
+@@ -332,6 +332,7 @@ enum xmb_color_theme
+    XMB_THEME_MIDGAR,
+    XMB_THEME_GRAY_DARK,
+    XMB_THEME_GRAY_LIGHT,
++   XMB_THEME_TRUE_GREEN,
+    XMB_THEME_LAST
+ };
+ 
+diff --git a/menu/menu_displaylist.c b/menu/menu_displaylist.c
+index 9d02904..ecfc043 100644
+--- a/menu/menu_displaylist.c
++++ b/menu/menu_displaylist.c
+@@ -14571,6 +14571,7 @@ bool menu_displaylist_ctl(enum menu_displaylist_ctl_state type,
+             info->flags       |= MD_FLAG_NEED_REFRESH
+                                | MD_FLAG_NEED_PUSH;
+             break;
++#ifdef HAVE_MIDI
+          case DISPLAYLIST_DROPDOWN_LIST_MIDI_DEVICE:
+             menu_entries_clear(info->list);
+ #ifdef HAVE_MIDI
+@@ -14588,6 +14589,7 @@ bool menu_displaylist_ctl(enum menu_displaylist_ctl_state type,
+                                | MD_FLAG_NEED_PUSH;
+             break;
+ #ifdef HAVE_MICROPHONE
++#endif
+          case DISPLAYLIST_DROPDOWN_LIST_MICROPHONE_DEVICE:
+             menu_entries_clear(info->list);
+             count              = menu_displaylist_parse_microphone_device_list(info->list,
+diff --git a/menu/menu_displaylist.h b/menu/menu_displaylist.h
+index feb8a46..a739220 100644
+--- a/menu/menu_displaylist.h
++++ b/menu/menu_displaylist.h
+@@ -61,7 +61,9 @@ enum menu_displaylist_ctl_state
+    DISPLAYLIST_DROPDOWN_LIST_SPECIAL,
+    DISPLAYLIST_DROPDOWN_LIST_RESOLUTION,
+    DISPLAYLIST_DROPDOWN_LIST_AUDIO_DEVICE,
++#ifdef HAVE_MIDI
+    DISPLAYLIST_DROPDOWN_LIST_MIDI_DEVICE,
++#endif
+ #ifdef HAVE_MICROPHONE
+    DISPLAYLIST_DROPDOWN_LIST_MICROPHONE_DEVICE,
+ #endif
+diff --git a/menu/menu_driver.c b/menu/menu_driver.c
+index c654b57..67e629c 100644
+--- a/menu/menu_driver.c
++++ b/menu/menu_driver.c
+@@ -45,6 +45,7 @@
+ #include "../audio/audio_driver.h"
+ 
+ #include "menu_driver.h"
++#include "menu_agsp.h"
+ #include "menu_cbs.h"
+ #include "../driver.h"
+ #include "../list_special.h"
+@@ -4542,6 +4543,7 @@ void menu_input_dialog_end(void)
+    struct menu_state *menu_st                 = &menu_driver_state;
+    menu_st->input_dialog_kb_type              = 0;
+    menu_st->input_dialog_kb_idx               = 0;
++   agsp_osk_reset(false);
+    menu_st->flags                            &= ~MENU_ST_FLAG_INP_DLG_KB_DISPLAY;
+    menu_st->input_dialog_kb_label[0]          = '\0';
+    menu_st->input_dialog_kb_label_setting[0]  = '\0';
+@@ -4609,12 +4611,7 @@ void menu_entries_get_core_title(char *s, size_t len)
+       (sysinfo && sysinfo->library_version)
+       ? sysinfo->library_version
+       : "";
+-   size_t _len = strlcpy(s, PACKAGE_VERSION, len);
+-#if defined(_MSC_VER)
+-   _len += strlcpy(s + _len, msvc_vercode_to_str(_MSC_VER), len - _len);
+-#endif
+-   _len += strlcpy(s + _len, " - ",     len - _len);
+-   _len += strlcpy(s + _len, core_name, len - _len);
++   size_t _len = strlcpy(s, core_name, len);
+    if (!string_is_empty(core_version))
+    {
+       _len += strlcpy(s + _len, " (", len - _len);
+@@ -4700,6 +4697,9 @@ bool menu_driver_init(bool video_is_threaded)
+    command_event(CMD_EVENT_CORE_INFO_INIT, NULL);
+    command_event(CMD_EVENT_LOAD_CORE_PERSIST, NULL);
+ 
++   if (!menu_st->driver_data)
++      agsp_lock_settings(settings);
++
+    if (     menu_st->driver_data
+          || menu_driver_init_internal(
+             menu_st, p_disp, settings,
+@@ -5525,111 +5525,9 @@ unsigned menu_event(
+ 
+    if (display_kb)
+    {
+-#ifdef HAVE_MIST
+-      /* Do not process input events if the Steam OSK is open */
+-      if (!steam_has_osk_open())
+-      {
+-#endif
+-      bool show_osk_symbols = input_event_osk_show_symbol_pages(menu_st->driver_data);
+-
+-      input_event_osk_iterate(input_st->osk_grid, input_st->osk_idx);
+-
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_DOWN))
+-      {
+-         menu_st->input_last_time_us = menu_st->current_time_us;
+-         if (input_st->osk_ptr < 33)
+-            input_st->osk_ptr += OSK_CHARS_PER_LINE;
+-      }
+-
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_UP))
+-      {
+-         menu_st->input_last_time_us = menu_st->current_time_us;
+-         if (input_st->osk_ptr >= OSK_CHARS_PER_LINE)
+-            input_st->osk_ptr -= OSK_CHARS_PER_LINE;
+-      }
+-
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_RIGHT))
+-      {
++      if (bits_any_set(p_trigger_input->data, ARRAY_SIZE(p_trigger_input->data)))
+          menu_st->input_last_time_us = menu_st->current_time_us;
+-         if (input_st->osk_ptr < 43)
+-            input_st->osk_ptr += 1;
+-      }
+-
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_LEFT))
+-      {
+-         menu_st->input_last_time_us = menu_st->current_time_us;
+-         if (input_st->osk_ptr >= 1)
+-            input_st->osk_ptr -= 1;
+-      }
+-
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_L))
+-      {
+-         menu_st->input_last_time_us = menu_st->current_time_us;
+-         if (input_st->osk_idx > OSK_TYPE_UNKNOWN + 1)
+-            input_st->osk_idx = ((enum osk_type)
+-                  (input_st->osk_idx - 1));
+-         else
+-            input_st->osk_idx = ((enum osk_type)(show_osk_symbols
+-                     ? OSK_TYPE_LAST - 1
+-                     : OSK_SYMBOLS_PAGE1));
+-      }
+-
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_R))
+-      {
+-         menu_st->input_last_time_us = menu_st->current_time_us;
+-         if (input_st->osk_idx < (show_osk_symbols
+-                  ? OSK_TYPE_LAST - 1
+-                  : OSK_SYMBOLS_PAGE1))
+-            input_st->osk_idx = ((enum osk_type)(
+-                     input_st->osk_idx + 1));
+-         else
+-            input_st->osk_idx = ((enum osk_type)(OSK_TYPE_UNKNOWN + 1));
+-      }
+-
+-      if (BIT256_GET_PTR(p_trigger_input, menu_ok_btn))
+-      {
+-         if (input_st->osk_ptr >= 0)
+-            input_event_osk_append(
+-                  &input_st->keyboard_line,
+-                  &input_st->osk_idx,
+-                  &input_st->osk_last_codepoint,
+-                  &input_st->osk_last_codepoint_len,
+-                  input_st->osk_ptr,
+-                  show_osk_symbols,
+-                  input_st->osk_grid[input_st->osk_ptr],
+-                  strlen(input_st->osk_grid[input_st->osk_ptr]));
+-      }
+-
+-      /* Cancel: Send backspace if buffer is not empty, otherwise close window */
+-      if (BIT256_GET_PTR(p_trigger_input, menu_cancel_btn))
+-      {
+-         if (input_st->keyboard_line.size)
+-            input_keyboard_event(true, '\x7f', '\x7f', 0, RETRO_DEVICE_KEYBOARD);
+-         else
+-            input_keyboard_event(true, '\n', '\n', 0, RETRO_DEVICE_KEYBOARD);
+-      }
+-
+-      /* Select: Clear and close the keyboard input window */
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_SELECT))
+-      {
+-         input_keyboard_line_clear(input_st);
+-         input_keyboard_event(true, '\n', '\n', 0, RETRO_DEVICE_KEYBOARD);
+-      }
+-
+-      /* Scan: Clear the keyboard input window */
+-      if (BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_Y))
+-         input_keyboard_line_clear(input_st);
+-
+-      /* Start + Search: Send return key to close keyboard input window */
+-      if (     BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_START)
+-            || BIT256_GET_PTR(p_trigger_input, RETRO_DEVICE_ID_JOYPAD_X))
+-         input_keyboard_event(true, '\n', '\n', 0, RETRO_DEVICE_KEYBOARD);
+-
+-#ifdef HAVE_MIST
+-      }
+-#endif
+-
+-      BIT256_CLEAR_ALL_PTR(p_trigger_input);
++      agsp_osk_event(p_input, p_trigger_input, menu_ok_btn, menu_cancel_btn);
+    }
+    else
+    {
+@@ -7660,6 +7558,32 @@ int generic_menu_entry_action(
+    access_state_t *access_st      = access_state_get_ptr();
+ #endif
+ 
++   float preview_f                = 0.0f;
++   uint32_t preview_u             = 0;
++   bool preview                   = agsp_preview_setting(&preview_f, &preview_u) != NULL;
++
++   /* an editor for an IP address, a date or a time is open */
++   if (agsp_editor_is_open())
++   {
++      agsp_editor_action(action);
++      return 0;
++   }
++
++   /* AGSP: left goes back, except in the main categories, in drop-down lists and on cores */
++   if (     action == MENU_ACTION_LEFT
++         && menu_stack && menu_stack->size > 1
++         && selection_buf_size && entry->type != FILE_TYPE_CORE
++         && !(  entry->type >= MENU_SETTING_DROPDOWN_ITEM
++             && entry->type <= MENU_SETTING_DROPDOWN_SETTING_UINT_ITEM_SPECIAL)
++         && !(  selection_buf->list[0].type >= MENU_SETTING_DROPDOWN_ITEM
++             && selection_buf->list[0].type <= MENU_SETTING_DROPDOWN_SETTING_UINT_ITEM_SPECIAL))
++   {
++      if (cbs && cbs->action_cancel)
++         ret                      = cbs->action_cancel(entry->path, entry->label, entry->type, i);
++      else
++         ret                      = action_cancel_pop_default(entry->path, entry->label, entry->type, i);
++   }
++   else
+    switch (action)
+    {
+       case MENU_ACTION_UP:
+@@ -8145,6 +8069,11 @@ int generic_menu_entry_action(
+ #endif
+    }
+ 
++   if (action == MENU_ACTION_OK && preview)
++      agsp_preview_accept();
++   else
++      agsp_preview_update(action);
++
+    return ret;
+ }
+ 
+@@ -8248,6 +8177,7 @@ bool menu_input_dialog_start(menu_input_ctx_line_t *line)
+ #ifdef HAVE_MIST
+    steam_open_osk();
+ #endif
++   agsp_osk_reset(true);
+    menu_st->flags |= MENU_ST_FLAG_INP_DLG_KB_DISPLAY;
+ 
+    /* Only copy over the menu label and setting if they exist. */
+diff --git a/menu/menu_setting.c b/menu/menu_setting.c
+index 3d1e988..52d000d 100644
+--- a/menu/menu_setting.c
++++ b/menu/menu_setting.c
+@@ -36,6 +36,7 @@
+ #endif
+ 
+ #include "menu_setting.h"
++#include "menu_agsp.h"
+ #include "menu_cbs.h"
+ #include "menu_driver.h"
+ #include "menu_input.h"
+@@ -337,7 +338,9 @@ enum settings_list_type
+    SETTINGS_LIST_USER_ACCOUNTS_FACEBOOK,
+    SETTINGS_LIST_DIRECTORY,
+    SETTINGS_LIST_PRIVACY,
++#ifdef HAVE_MIDI
+    SETTINGS_LIST_MIDI,
++#endif
+ #ifdef HAVE_MIST
+    SETTINGS_LIST_STEAM,
+ #endif
+@@ -620,7 +623,7 @@ static void menu_input_st_string_cb(void *userdata, const char *str)
+ }
+ 
+ 
+-static int setting_generic_action_ok_linefeed(
++int setting_generic_action_ok_linefeed(
+       rarch_setting_t *setting, size_t idx, bool wraparound)
+ {
+    menu_input_ctx_line_t line;
+@@ -2018,6 +2021,19 @@ static rarch_setting_t setting_subgroup_setting(enum setting_type type,
+  *
+  * Returns: setting of type ST_BOOL.
+  **/
++/* AGSP: on/off settings open a list with both values, like all others */
++static int setting_bool_action_ok_dropdown(
++      rarch_setting_t *setting, size_t idx, bool wraparound)
++{
++   char enum_idx[16];
++   if (!setting)
++      return -1;
++   snprintf(enum_idx, sizeof(enum_idx), "%d", setting->enum_idx);
++   generic_action_ok_displaylist_push(enum_idx, NULL, NULL, 0, idx, 0,
++         ACTION_OK_DL_DROPDOWN_BOX_LIST);
++   return 1;
++}
++
+ static rarch_setting_t setting_bool_setting(const char* name,
+       const char* short_description, bool* target, bool default_value,
+       const char *off, const char *on,
+@@ -2057,7 +2073,7 @@ static rarch_setting_t setting_bool_setting(const char* name,
+    result.action_up                 = NULL;
+    result.action_down               = NULL;
+    result.action_cancel             = NULL;
+-   result.action_ok                 = setting_bool_action_ok_default;
++   result.action_ok                 = &setting_bool_action_ok_dropdown;
+    result.action_select             = setting_generic_action_ok_default;
+    result.get_string_representation = &setting_get_string_representation_st_bool;
+ 
+@@ -4385,6 +4401,18 @@ static size_t setting_get_string_representation_uint_xmb_menu_color_theme(
+                   msg_hash_to_str(
+                      MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME_GRAY_LIGHT),
+                   len);
++         case XMB_THEME_TRUE_GREEN:
++            return strlcpy(s,
++                  msg_hash_to_str(
++                     MENU_ENUM_LABEL_VALUE_XMB_MENU_COLOR_THEME_TRUE_GREEN),
++                  len);
++         default:
++            {
++               unsigned i = *setting->value.target.unsigned_integer - XMB_THEME_LAST;
++               if (i < AGSP_NUM_XMB_COLORS)
++                  return strlcpy(s, agsp_xmb_colors[i].name, len);
++            }
++            break;
+       }
+    }
+    return 0;
+@@ -6596,9 +6624,19 @@ static size_t setting_get_string_representation_uint_aspect_ratio_index(
+       rarch_setting_t *setting, char *s, size_t len)
+ {
+    if (setting)
+-      return strlcpy(s,
+-            aspectratio_lut[*setting->value.target.unsigned_integer].name,
+-            len);
++   {
++      switch (*setting->value.target.unsigned_integer)
++      {
++         case ASPECT_RATIO_CORE:
++            return strlcpy(s, "Original", len);
++         case ASPECT_RATIO_FULL:
++            return strlcpy(s, "Full (Stretch to Fit)", len);
++         default:
++            return strlcpy(s,
++                  aspectratio_lut[*setting->value.target.unsigned_integer].name,
++                  len);
++      }
++   }
+    return 0;
+ }
+ 
+@@ -7338,6 +7376,20 @@ static void menu_settings_list_current_add_range(
+    (*list)[idx].flags            |= SD_FLAG_HAS_RANGE;
+ }
+ 
++/* Write a string setting as if the user had typed it in */
++void menu_setting_set_string(const char *label, const char *value)
++{
++   rarch_setting_t *setting = (string_is_empty(label) || !value) ? NULL : menu_setting_find(label);
++
++   if (!setting)
++      return;
++   if (setting->value.target.string)
++      strlcpy(setting->value.target.string, value, setting->size);
++   if (setting->change_handler)
++      setting->change_handler(setting);
++   menu_setting_generic(setting, 0, false);
++}
++
+ int menu_setting_generic(rarch_setting_t *setting, size_t idx, bool wraparound)
+ {
+    uint32_t flags = setting->flags;
+@@ -7362,6 +7414,20 @@ int menu_action_handle_setting(rarch_setting_t *setting,
+    if (!setting)
+       return -1;
+ 
++   /* AGSP: values are changed in drop-down lists only, left and right move through the menu */
++   if (action == MENU_ACTION_LEFT || action == MENU_ACTION_RIGHT)
++   {
++      switch (setting->type)
++      {
++         case ST_ACTION:
++         case ST_SIZE:
++         case ST_BIND:
++            break;
++         default:
++            return -1;
++      }
++   }
++
+    switch (setting->type)
+    {
+       case ST_PATH:
+@@ -8099,6 +8165,9 @@ static void general_read_handler(rarch_setting_t *setting)
+    if (!setting || setting->enum_idx == MSG_UNKNOWN)
+       return;
+ 
++   if (agsp_setting_read(setting))
++      return;
++
+    switch (setting->enum_idx)
+    {
+       case MENU_ENUM_LABEL_AUDIO_MAX_TIMING_SKEW:
+@@ -8197,6 +8266,7 @@ static void general_write_handler(rarch_setting_t *setting)
+ 
+    rarch_cmd                    = write_handler_get_cmd(setting);
+ 
++   if (!agsp_setting_write(setting))
+    switch (setting->enum_idx)
+    {
+       case MENU_ENUM_LABEL_VIDEO_SHADERS_ENABLE:
+@@ -8700,6 +8770,12 @@ static void general_write_handler(rarch_setting_t *setting)
+             else
+                audio_driver_mixer_stop_stream(AUDIO_MIXER_SYSTEM_SLOT_BGM);
+          }
++#endif
++         break;
++      case MENU_ENUM_LABEL_MENU_SOUND_NOTICE:
++#ifdef HAVE_AUDIOMIXER
++         if (settings->bools.audio_enable_menu && settings->bools.audio_enable_menu_notice)
++            audio_driver_load_system_sounds();
+ #endif
+          break;
+       case MENU_ENUM_LABEL_VIDEO_WINDOW_OPACITY:
+@@ -10147,19 +10223,62 @@ static bool setting_append_list(
+                &subgroup_info,
+                parent_group);
+ 
+-#if !defined(IOS) && !defined(HAVE_LAKKA)
++         CONFIG_UINT(
++               list, list_info,
++               (unsigned*)&agsp_st.od_commander,
++               MENU_ENUM_LABEL_OD_COMMANDER,
++               MENU_ENUM_LABEL_VALUE_OD_COMMANDER,
++               AGSP_ASK,
++               &group_info,
++               &subgroup_info,
++               parent_group,
++               general_write_handler,
++               general_read_handler);
++         (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++         (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++         (*list)[list_info->index - 1].get_string_representation = &agsp_repr_question;
++         (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++         (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++         menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
+          if (frontend_driver_has_fork())
+          {
+-            CONFIG_ACTION(
++            CONFIG_UINT(
+                   list, list_info,
++                  (unsigned*)&agsp_st.restart,
+                   MENU_ENUM_LABEL_RESTART_RETROARCH,
+                   MENU_ENUM_LABEL_VALUE_RESTART_RETROARCH,
++                  AGSP_ASK,
+                   &group_info,
+                   &subgroup_info,
+-                  parent_group);
+-            MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_RESTART_RETROARCH);
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_question;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
+          }
+-#endif
++
++         CONFIG_UINT(
++               list, list_info,
++               (unsigned*)&agsp_st.delete_screenshot,
++               MENU_ENUM_LABEL_DELETE_SCREENSHOT,
++               MENU_ENUM_LABEL_VALUE_DELETE_SCREENSHOT,
++               AGSP_ASK,
++               &group_info,
++               &subgroup_info,
++               parent_group,
++               general_write_handler,
++               general_read_handler);
++         (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++         (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++         (*list)[list_info->index - 1].get_string_representation = &agsp_repr_question;
++         (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++         (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++         menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
+ 
+ #ifdef HAVE_CLOUDSYNC
+          CONFIG_ACTION(
+@@ -10738,6 +10857,22 @@ static bool setting_append_list(
+                parent_group);
+          SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_LAKKA_ADVANCED);
+ 
++         CONFIG_ACTION(
++               list, list_info,
++               MENU_ENUM_LABEL_NETCFG_SETTINGS,
++               MENU_ENUM_LABEL_VALUE_NETCFG_SETTINGS,
++               &group_info,
++               &subgroup_info,
++               parent_group);
++
++         CONFIG_ACTION(
++               list, list_info,
++               MENU_ENUM_LABEL_DATETIME_SETTINGS,
++               MENU_ENUM_LABEL_VALUE_DATETIME_SETTINGS,
++               &group_info,
++               &subgroup_info,
++               parent_group);
++
+ #ifdef HAVE_LAKKA
+          CONFIG_ACTION(
+                list, list_info,
+@@ -11315,7 +11450,7 @@ static bool setting_append_list(
+                   write_handler_logging_verbosity,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -11368,7 +11503,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -11573,7 +11708,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -11606,7 +11741,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -13384,7 +13519,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+             MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+@@ -13403,7 +13538,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+             MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+@@ -13422,7 +13557,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+             MENU_SETTINGS_LIST_CURRENT_ADD_CMD(
+@@ -13588,6 +13723,38 @@ static bool setting_append_list(
+                MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+             }
+ 
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.light_mode,
++                  MENU_ENUM_LABEL_LIGHT_MODE,
++                  MENU_ENUM_LABEL_VALUE_LIGHT_MODE,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_light_mode;
++            menu_settings_list_current_add_range(list, list_info, 0, 2, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.gpu_boost,
++                  MENU_ENUM_LABEL_GPU_BOOST,
++                  MENU_ENUM_LABEL_VALUE_GPU_BOOST,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_on_off;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
+ #ifdef HAVE_ODROIDGO2
+             CONFIG_BOOL(
+                   list, list_info,
+@@ -13635,7 +13802,7 @@ static bool setting_append_list(
+                      general_write_handler,
+                      general_read_handler,
+                      SD_FLAG_NONE);
+-               (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++               (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+                (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+                (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+                MENU_SETTINGS_LIST_CURRENT_ADD_CMD(
+@@ -13704,7 +13871,7 @@ static bool setting_append_list(
+                         general_write_handler,
+                         general_read_handler,
+                         SD_FLAG_NONE);
+-                  (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++                  (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+                   (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+                   (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+                   MENU_SETTINGS_LIST_CURRENT_ADD_CMD(
+@@ -13760,7 +13927,7 @@ static bool setting_append_list(
+                   general_read_handler,
+                   SD_FLAG_CMD_APPLY_AUTO
+                   );
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+             MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+@@ -13781,7 +13948,7 @@ static bool setting_append_list(
+                   general_read_handler,
+                   SD_FLAG_NONE
+                   );
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -13838,7 +14005,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+             SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_CMD_APPLY_AUTO);
+@@ -13875,7 +14042,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+             SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_CMD_APPLY_AUTO);
+@@ -13912,7 +14079,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -15077,6 +15244,379 @@ static bool setting_append_list(
+ 
+             START_SUB_GROUP(list, list_info, "State", &group_info, &subgroup_info, parent_group);
+ 
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.bt_pair,
++                  MENU_ENUM_LABEL_BT_PAIR,
++                  MENU_ENUM_LABEL_VALUE_BT_PAIR,
++                  AGSP_ASK,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_question;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.bt_forget,
++                  MENU_ENUM_LABEL_BT_FORGET,
++                  MENU_ENUM_LABEL_VALUE_BT_FORGET,
++                  AGSP_ASK,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_bt_forget;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.bt_off,
++                  MENU_ENUM_LABEL_BT_OFF,
++                  MENU_ENUM_LABEL_VALUE_BT_OFF,
++                  AGSP_ASK,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_question;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.net_wifi,
++                  MENU_ENUM_LABEL_NETCFG_CONNTYPE,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_CONNTYPE,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_net_conntype;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.net_status,
++                  MENU_ENUM_LABEL_NETCFG_STATUS,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_STATUS,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_net_status;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.net_static,
++                  MENU_ENUM_LABEL_NETCFG_MODE,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_MODE,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_net_mode;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_STRING(
++                  list, list_info,
++                  agsp_st.net_ip,
++                  sizeof(agsp_st.net_ip),
++                  MENU_ENUM_LABEL_NETCFG_IP,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_IP,
++                  "",
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ALLOW_INPUT);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_STRING_LINE_EDIT;
++            (*list)[list_info->index - 1].action_start  = setting_generic_action_start_default;
++            (*list)[list_info->index - 1].action_ok     = &agsp_action_ok_ip;
++            (*list)[list_info->index - 1].action_select = &agsp_action_ok_ip;
++
++            CONFIG_STRING(
++                  list, list_info,
++                  agsp_st.net_mask,
++                  sizeof(agsp_st.net_mask),
++                  MENU_ENUM_LABEL_NETCFG_MASK,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_MASK,
++                  "255.255.255.0",
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ALLOW_INPUT);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_STRING_LINE_EDIT;
++            (*list)[list_info->index - 1].action_start  = setting_generic_action_start_default;
++            (*list)[list_info->index - 1].action_ok     = &agsp_action_ok_ip;
++            (*list)[list_info->index - 1].action_select = &agsp_action_ok_ip;
++
++            CONFIG_STRING(
++                  list, list_info,
++                  agsp_st.net_gateway,
++                  sizeof(agsp_st.net_gateway),
++                  MENU_ENUM_LABEL_NETCFG_GW,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_GW,
++                  "",
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ALLOW_INPUT);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_STRING_LINE_EDIT;
++            (*list)[list_info->index - 1].action_start  = setting_generic_action_start_default;
++            (*list)[list_info->index - 1].action_ok     = &agsp_action_ok_ip;
++            (*list)[list_info->index - 1].action_select = &agsp_action_ok_ip;
++
++            CONFIG_STRING(
++                  list, list_info,
++                  agsp_st.net_dns,
++                  sizeof(agsp_st.net_dns),
++                  MENU_ENUM_LABEL_NETCFG_DNS,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_DNS,
++                  "",
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ALLOW_INPUT);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_STRING_LINE_EDIT;
++            (*list)[list_info->index - 1].action_start  = setting_generic_action_start_default;
++            (*list)[list_info->index - 1].action_ok     = &agsp_action_ok_ip;
++            (*list)[list_info->index - 1].action_select = &agsp_action_ok_ip;
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.net_ftp,
++                  MENU_ENUM_LABEL_NETCFG_FTP,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_FTP,
++                  1,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_on_off;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.net_apply,
++                  MENU_ENUM_LABEL_NETCFG_APPLY,
++                  MENU_ENUM_LABEL_VALUE_NETCFG_APPLY,
++                  AGSP_ASK,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_question;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.year,
++                  MENU_ENUM_LABEL_DT_YEAR,
++                  MENU_ENUM_LABEL_VALUE_DT_YEAR,
++                  2026,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &agsp_action_ok_date;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_date;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 2024, 2099, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.month,
++                  MENU_ENUM_LABEL_DT_MONTH,
++                  MENU_ENUM_LABEL_VALUE_DT_MONTH,
++                  1,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_month;
++            menu_settings_list_current_add_range(list, list_info, 1, 12, 1, true, true);
++            (*list)[list_info->index - 1].offset_by     = 1;
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.day,
++                  MENU_ENUM_LABEL_DT_DAY,
++                  MENU_ENUM_LABEL_VALUE_DT_DAY,
++                  1,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            menu_settings_list_current_add_range(list, list_info, 1, 31, 1, true, true);
++            (*list)[list_info->index - 1].offset_by     = 1;
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.hour,
++                  MENU_ENUM_LABEL_DT_HOUR,
++                  MENU_ENUM_LABEL_VALUE_DT_HOUR,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &agsp_action_ok_time;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_time;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 0, 23, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.minute,
++                  MENU_ENUM_LABEL_DT_MINUTE,
++                  MENU_ENUM_LABEL_VALUE_DT_MINUTE,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_two_digits;
++            menu_settings_list_current_add_range(list, list_info, 0, 59, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.pm,
++                  MENU_ENUM_LABEL_DT_AMPM,
++                  MENU_ENUM_LABEL_VALUE_DT_AMPM,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_ampm;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.clock_24h,
++                  MENU_ENUM_LABEL_DT_CLOCKFMT,
++                  MENU_ENUM_LABEL_VALUE_DT_CLOCKFMT,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_clock_format;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.timezone,
++                  MENU_ENUM_LABEL_DT_TZ,
++                  MENU_ENUM_LABEL_VALUE_DT_TZ,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_timezone;
++            menu_settings_list_current_add_range(list, list_info, 0, AGSP_NUM_TIMEZONES - 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.clock_autosync,
++                  MENU_ENUM_LABEL_DT_AUTOSYNC,
++                  MENU_ENUM_LABEL_VALUE_DT_AUTOSYNC,
++                  1,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_on_off;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.clock_sync_now,
++                  MENU_ENUM_LABEL_DT_SYNCNOW,
++                  MENU_ENUM_LABEL_VALUE_DT_SYNCNOW,
++                  AGSP_ASK,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_question;
++            (*list)[list_info->index - 1].action_left   = &agsp_action_nothing;
++            (*list)[list_info->index - 1].action_right  = &agsp_action_nothing;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
+             CONFIG_UINT(
+                   list, list_info,
+                   &settings->uints.input_max_users,
+@@ -15242,6 +15782,15 @@ static bool setting_append_list(
+             (*list)[list_info->index - 1].get_string_representation =
+                &setting_get_string_representation_percentage;
+             menu_settings_list_current_add_range(list, list_info, 0, 100, 5, true, true);
++
++            CONFIG_ACTION(
++                  list, list_info,
++                  MENU_ENUM_LABEL_RUMBLE_TEST,
++                  MENU_ENUM_LABEL_VALUE_RUMBLE_TEST,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group);
++
+             CONFIG_UINT(
+                   list, list_info,
+                   &settings->uints.input_poll_type_behavior,
+@@ -16347,7 +16896,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok    = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok    = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left  = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right = &setting_bool_action_right_with_refresh;
+          MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+@@ -16502,7 +17051,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+          MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+@@ -16522,7 +17071,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -16588,7 +17137,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+          MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+@@ -16719,7 +17268,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -16795,7 +17344,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -16827,7 +17376,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -16891,7 +17440,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok    = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok    = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left  = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right = &setting_bool_action_right_with_refresh;
+ #endif
+@@ -17077,7 +17626,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -17193,7 +17742,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+          (*list)[list_info->index - 1].change_handler = overlay_enable_toggle_change_handler;
+@@ -17353,7 +17902,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+          MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_OVERLAY_SET_SCALE_FACTOR);
+@@ -17665,7 +18214,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok    = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok    = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left  = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right = &setting_bool_action_right_with_refresh;
+ 
+@@ -17714,7 +18263,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+          MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_OVERLAY_SET_SCALE_FACTOR);
+@@ -18564,7 +19113,7 @@ static bool setting_append_list(
+             (*list)[list_info->index - 1].action_right  = NULL;
+             (*list)[list_info->index - 1].action_start  = NULL;
+ #else
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ #endif
+@@ -18721,7 +19270,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -18882,19 +19431,21 @@ static bool setting_append_list(
+             MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+             SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_LAKKA_ADVANCED);
+ 
++            /* AGSP: one list of named colours, see agsp_apply_font_color() */
+             CONFIG_UINT(
+                   list, list_info,
+-                  &settings->uints.menu_font_color_red,
++                  &settings->uints.menu_font_color_preset,
+                   MENU_ENUM_LABEL_MENU_FONT_COLOR_RED,
+                   MENU_ENUM_LABEL_VALUE_MENU_FONT_COLOR_RED,
+-                  DEFAULT_MENU_FONT_COLOR_RED,
++                  0,
+                   &group_info,
+                   &subgroup_info,
+                   parent_group,
+                   general_write_handler,
+                   general_read_handler);
+             (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+-            menu_settings_list_current_add_range(list, list_info, 0, 255, 1, true, true);
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_color;
++            menu_settings_list_current_add_range(list, list_info, 0, AGSP_NUM_COLORS - 1, 1, true, true);
+             SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ADVANCED);
+ 
+             CONFIG_UINT(
+@@ -19021,7 +19572,8 @@ static bool setting_append_list(
+                   (*list)[list_info->index - 1].action_ok = &setting_action_ok_uint;
+                   (*list)[list_info->index - 1].get_string_representation =
+                      &setting_get_string_representation_uint_xmb_shader_pipeline;
+-                  menu_settings_list_current_add_range(list, list_info, 0, XMB_SHADER_PIPELINE_LAST-1, 1, true, true);
++                  /* AGSP: the others are too slow for this GPU */
++                  menu_settings_list_current_add_range(list, list_info, 0, 2, 1, true, true);
+                   (*list)[list_info->index - 1].ui_type   = ST_UI_TYPE_UINT_COMBOBOX;
+                }
+             }
+@@ -19044,7 +19596,7 @@ static bool setting_append_list(
+                (*list)[list_info->index - 1].action_right = &setting_uint_action_right_with_refresh;
+                (*list)[list_info->index - 1].get_string_representation =
+                   &setting_get_string_representation_uint_xmb_menu_color_theme;
+-            menu_settings_list_current_add_range(list, list_info, 0, XMB_THEME_LAST-1, 1, true, true);
++            menu_settings_list_current_add_range(list, list_info, 0, XMB_THEME_LAST + AGSP_NUM_XMB_COLORS - 1, 1, true, true);
+             (*list)[list_info->index - 1].ui_type   = ST_UI_TYPE_UINT_COMBOBOX;
+        }
+ #endif
+@@ -19064,7 +19616,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+          }
+@@ -19563,7 +20115,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_ADVANCED);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -19662,7 +20214,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -20311,7 +20863,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -20514,7 +21066,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -20560,7 +21112,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -20636,7 +21188,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -20814,7 +21366,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_CMD_APPLY_AUTO);
+-         (*list)[list_info->index - 1].action_ok = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok = &setting_bool_action_ok_dropdown;
+ #ifdef CONSOLE_LOG
+          MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT_FROM_TOGGLE);
+ #endif
+@@ -21772,7 +22324,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -21820,7 +22372,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_ADVANCED
+                );
+-         (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -21958,7 +22510,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -22160,7 +22712,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -22208,7 +22760,7 @@ static bool setting_append_list(
+                general_read_handler,
+                SD_FLAG_NONE
+                );
+-         (*list)[list_info->index - 1].action_ok     = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = setting_bool_action_right_with_refresh;
+ 
+@@ -22374,7 +22926,7 @@ static bool setting_append_list(
+             general_read_handler,
+             SD_FLAG_NONE
+          );
+-         (*list)[list_info->index - 1].action_ok = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right = setting_bool_action_right_with_refresh;
+ 
+@@ -22821,7 +23373,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_NONE);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -22876,6 +23428,8 @@ static bool setting_append_list(
+             SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ADVANCED);
+             (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_STRING_LINE_EDIT;
+             (*list)[list_info->index - 1].action_start  = setting_generic_action_start_default;
++            (*list)[list_info->index - 1].action_ok     = &agsp_action_ok_ip;
++            (*list)[list_info->index - 1].action_select = &agsp_action_ok_ip;
+ 
+             CONFIG_UINT(
+                   list, list_info,
+@@ -22987,39 +23541,39 @@ static bool setting_append_list(
+ 
+             CONFIG_UINT(
+                   list, list_info,
+-                  &settings->uints.netplay_chat_color_name,
++                  &settings->uints.netplay_chat_color_name_preset,
+                   MENU_ENUM_LABEL_NETPLAY_CHAT_COLOR_NAME,
+                   MENU_ENUM_LABEL_VALUE_NETPLAY_CHAT_COLOR_NAME,
+-                  DEFAULT_NETPLAY_CHAT_COLOR_NAME,
++                  8,
+                   &group_info,
+                   &subgroup_info,
+                   parent_group,
+                   general_write_handler,
+                   general_read_handler);
+-            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_color_rgb;
+-            (*list)[list_info->index - 1].action_select = &setting_action_ok_color_rgb;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].action_select = &setting_action_ok_uint;
+             (*list)[list_info->index - 1].action_left   = NULL;
+             (*list)[list_info->index - 1].action_right  = NULL;
+-            (*list)[list_info->index - 1].get_string_representation =
+-               &setting_get_string_representation_color_rgb;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_color;
++            menu_settings_list_current_add_range(list, list_info, 0, AGSP_NUM_COLORS - 1, 1, true, true);
+ 
+             CONFIG_UINT(
+                   list, list_info,
+-                  &settings->uints.netplay_chat_color_msg,
++                  &settings->uints.netplay_chat_color_msg_preset,
+                   MENU_ENUM_LABEL_NETPLAY_CHAT_COLOR_MSG,
+                   MENU_ENUM_LABEL_VALUE_NETPLAY_CHAT_COLOR_MSG,
+-                  DEFAULT_NETPLAY_CHAT_COLOR_MSG,
++                  0,
+                   &group_info,
+                   &subgroup_info,
+                   parent_group,
+                   general_write_handler,
+                   general_read_handler);
+-            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_color_rgb;
+-            (*list)[list_info->index - 1].action_select = &setting_action_ok_color_rgb;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].action_select = &setting_action_ok_uint;
+             (*list)[list_info->index - 1].action_left   = NULL;
+             (*list)[list_info->index - 1].action_right  = NULL;
+-            (*list)[list_info->index - 1].get_string_representation =
+-               &setting_get_string_representation_color_rgb;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_color;
++            menu_settings_list_current_add_range(list, list_info, 0, AGSP_NUM_COLORS - 1, 1, true, true);
+ 
+             CONFIG_BOOL(
+                   list, list_info,
+@@ -23051,7 +23605,7 @@ static bool setting_append_list(
+                   general_read_handler,
+                   SD_FLAG_NONE);
+             SETTINGS_DATA_LIST_CURRENT_ADD_FLAGS(list, list_info, SD_FLAG_ADVANCED);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -23215,7 +23769,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_ADVANCED);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -23250,7 +23804,7 @@ static bool setting_append_list(
+                   general_write_handler,
+                   general_read_handler,
+                   SD_FLAG_ADVANCED);
+-            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++            (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+             (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+             (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -24398,6 +24952,7 @@ static bool setting_append_list(
+          END_SUB_GROUP(list, list_info, parent_group);
+          END_GROUP(list, list_info, parent_group);
+          break;
++#ifdef HAVE_MIDI
+ #ifdef HAVE_MIDI
+       case SETTINGS_LIST_MIDI:
+          START_GROUP(list, list_info, &group_info,
+@@ -24461,6 +25016,7 @@ static bool setting_append_list(
+          END_SUB_GROUP(list, list_info, parent_group);
+          END_GROUP(list, list_info, parent_group);
+          break;
++#endif
+ #endif
+       case SETTINGS_LIST_MANUAL_CONTENT_SCAN:
+          START_GROUP(list, list_info, &group_info,
+@@ -24576,7 +25132,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok    = setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok    = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left  = setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right = setting_bool_action_right_with_refresh;
+ 
+@@ -24622,7 +25178,7 @@ static bool setting_append_list(
+                general_write_handler,
+                general_read_handler,
+                SD_FLAG_NONE);
+-         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_left_with_refresh;
++         (*list)[list_info->index - 1].action_ok     = &setting_bool_action_ok_dropdown;
+          (*list)[list_info->index - 1].action_left   = &setting_bool_action_left_with_refresh;
+          (*list)[list_info->index - 1].action_right  = &setting_bool_action_right_with_refresh;
+ 
+@@ -24796,7 +25352,9 @@ static rarch_setting_t *menu_setting_new_internal(rarch_setting_info_t *list_inf
+       SETTINGS_LIST_USER_ACCOUNTS_FACEBOOK,
+       SETTINGS_LIST_DIRECTORY,
+       SETTINGS_LIST_PRIVACY,
++#ifdef HAVE_MIDI
+       SETTINGS_LIST_MIDI,
++#endif
+ #ifdef HAVE_MIST
+       SETTINGS_LIST_STEAM,
+ #endif
+diff --git a/network/wifi_driver.h b/network/wifi_driver.h
+index 0b3b364..62e1d4e 100644
+--- a/network/wifi_driver.h
++++ b/network/wifi_driver.h
+@@ -44,7 +44,7 @@ enum rarch_wifi_ctl_state
+ typedef struct wifi_network_info
+ {
+    char ssid[33];
+-   char passphrase[33];
++   char passphrase[64]; /* AGSP: WPA passphrases have up to 63 characters */
+    bool connected;
+    bool saved_password;
+    char netid[160];   /* Do not use, internal */
