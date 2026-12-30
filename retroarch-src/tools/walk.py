@@ -16,6 +16,10 @@ def run(orig,new,root):
     O=fdiff.Bin(orig,False);N=fdiff.Bin(new,True)
     nk=[N.norm(i) for i in range(len(N.st))];nt=['\n'.join(t for _,t,_ in x) for x in nk]
     size=[N.func(i)[1]-N.func(i)[0] for i in range(len(N.st))]
+    for i in range(len(N.st)):   # drop alignment padding after the last instruction
+        a=N.st[i]
+        while size[i]>4 and N.ins.get(a+size[i]-4) in ('nop {0}','ldrble sp, [r4], #1236'): size[i]-=4
+        nt[i]='\n'.join(t for _,t,_ in normrange(N,a,a+size[i]))
     # index of distinctive functions in the original by normalised body
     byk=collections.defaultdict(list)
     for i in range(len(O.st)): byk['\n'.join(t for _,t,_ in O.norm(i))].append(O.st[i])

@@ -1,0 +1,4 @@
+import ghidra.app.script.GhidraScript;import ghidra.program.model.listing.*;import ghidra.program.model.data.*;import ghidra.program.model.symbol.*;import java.io.*;
+public class GExport2 extends GhidraScript{public void run()throws Exception{FileDataTypeManager a=FileDataTypeManager.openFileArchive(new File("/tmp/types.gdt"),true);int t=a.startTransaction("x");int n=0;
+DataIterator it=currentProgram.getListing().getDefinedData(true);while(it.hasNext()){Data d=it.next();Symbol s=d.getPrimarySymbol();if(s==null||s.getSource()==SourceType.DEFAULT)continue;String m=s.getName();if(m.startsWith("_Z")||m.startsWith("s_")||m.startsWith("."))continue;if(d.getDataType() instanceof Undefined)continue;try{TypedefDataType q=new TypedefDataType(new CategoryPath("/gv"),"gv_"+m,d.getDataType());a.addDataType(q,DataTypeConflictHandler.KEEP_HANDLER);n++;}catch(Exception e){}}
+a.endTransaction(t,true);a.save();a.close();println("globals "+n);}}
