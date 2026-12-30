@@ -1,0 +1,2014 @@
+From d374c38fd1db3d9964814566ef0917022f8359e2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 23:44:17 -0500
+Subject: [PATCH 5/5] Recover joypad driver, Wi-Fi backend, KMS screenshots,
+ playlist icon store
+
+---
+ gfx/drivers/gl2.c                   |   25 +
+ gfx/drivers_context/drm_ctx.c       |   98 +++
+ gfx/video_driver.c                  |   33 +-
+ gfx/video_driver.h                  |    3 +
+ input/drivers/udev_input.c          |   16 +
+ input/drivers_joypad/udev_joypad.c  | 1011 +++++++++++++++++++++++++--
+ libretro-common/audio/audio_mixer.c |    4 +-
+ network/drivers_wifi/nmcli.c        |  196 ++++--
+ playlist.c                          |   57 ++
+ playlist.h                          |   13 +
+ tasks/task_manual_content_scan.c    |    9 +
+ tasks/task_screenshot.c             |   50 +-
+ 12 files changed, 1355 insertions(+), 160 deletions(-)
+
+diff --git a/gfx/drivers/gl2.c b/gfx/drivers/gl2.c
+index d39eb15..52bf20b 100644
+--- a/gfx/drivers/gl2.c
++++ b/gfx/drivers/gl2.c
+@@ -2120,6 +2120,15 @@ static void gl2_renderchain_bind_prev_texture(
+    }
+ }
+ 
++/* gfx/drivers_context/drm_ctx.c */
++bool gfx_ctx_drm_capture(uint8_t *buffer, unsigned x, unsigned y, unsigned w, unsigned h);
++
++static bool gl2_frame(void *data, const void *frame,
++      unsigned frame_width, unsigned frame_height,
++      uint64_t frame_count,
++      unsigned pitch, const char *msg,
++      video_frame_info_t *video_info);
++
+ static bool gl2_renderchain_read_viewport(
+       gl2_t *gl,
+       uint8_t *buffer, bool is_idle)
+@@ -2131,6 +2140,22 @@ static bool gl2_renderchain_read_viewport(
+ 
+    num_pixels             = gl->vp.width * gl->vp.height;
+ 
++   if (gl->ctx_driver && string_is_equal(gl->ctx_driver->ident, "kms"))
++   {
++      bool ok;
++      if (screenshot_whole_screen)
++         ok = gfx_ctx_drm_capture(buffer, 0, 0, gl->video_width, gl->video_height);
++      else
++         ok = gfx_ctx_drm_capture(buffer, MAX(gl->vp.x, 0), MAX(gl->vp.y, 0),
++               gl->vp.width, gl->vp.height);
++      if (ok)
++      {
++         if (gl->flags & GL2_FLAG_SHARED_CONTEXT_USE)
++            gl->ctx_driver->bind_hw_render(gl->ctx_data, true);
++         return true;
++      }
++   }
++
+ #ifdef HAVE_GL_ASYNC_READBACK
+    if (gl->flags & GL2_FLAG_PBO_READBACK_ENABLE)
+    {
+diff --git a/gfx/drivers_context/drm_ctx.c b/gfx/drivers_context/drm_ctx.c
+index 929f296..7cefc37 100644
+--- a/gfx/drivers_context/drm_ctx.c
++++ b/gfx/drivers_context/drm_ctx.c
+@@ -28,6 +28,9 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <fcntl.h>
++#include <errno.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
+ #include <poll.h>
+ 
+ #include <libdrm/drm.h>
+@@ -467,6 +470,100 @@ error:
+    return NULL;
+ }
+ 
++/* AGSP: the Mali driver returns black pixels from glReadPixels() after a buffer swap, so screenshots are copied from
++ * the buffer that is being shown. */
++static gfx_ctx_drm_data_t *drm_capture_ctx = NULL;
++
++static bool drm_grab_handle(uint32_t handle, unsigned height, unsigned stride,
++      uint8_t *buffer, unsigned x, unsigned y, unsigned w, unsigned h, unsigned *visible)
++{
++   unsigned row, col;
++   uint8_t *map;
++   unsigned count                = 0;
++   struct drm_mode_map_dumb req  = {0};
++
++   req.handle                    = handle;
++   if (ioctl(g_drm_fd, DRM_IOCTL_MODE_MAP_DUMB, &req) < 0)
++   {
++      RARCH_WARN("[KMS] Screenshot grab: MAP_DUMB failed (errno %d).\n", errno);
++      return false;
++   }
++   map = (uint8_t*)mmap(NULL, stride * height, PROT_READ, MAP_SHARED, g_drm_fd, req.offset);
++   if (map == MAP_FAILED)
++   {
++      RARCH_WARN("[KMS] Screenshot grab: mmap failed (errno %d).\n", errno);
++      return false;
++   }
++
++   /* bottom-up, 24 bits */
++   for (row = 0; row < h; row++)
++   {
++      const uint8_t *src = map + (height - 1 - (row + y)) * stride + x * 4;
++      uint8_t *dst       = buffer + row * w * 3;
++      for (col = 0; col < w; col++, src += 4, dst += 3)
++      {
++         dst[0] = src[0];
++         dst[1] = src[1];
++         dst[2] = src[2];
++         if (src[0] | src[1] | src[2])
++            count++;
++      }
++   }
++
++   munmap(map, stride * height);
++   *visible = count;
++   return true;
++}
++
++bool gfx_ctx_drm_capture(uint8_t *buffer, unsigned x, unsigned y, unsigned w, unsigned h)
++{
++   unsigned width, height, stride;
++   unsigned visible        = 0;
++   gfx_ctx_drm_data_t *drm = drm_capture_ctx;
++
++   if (!drm || !buffer || !drm->bo)
++      return false;
++
++   width  = gbm_bo_get_width(drm->bo);
++   height = gbm_bo_get_height(drm->bo);
++   stride = gbm_bo_get_stride(drm->bo);
++
++   if (x + w > width || y + h > height)
++   {
++      RARCH_WARN("[KMS] Screenshot grab: viewport %ux%u+%u+%u outside %ux%u.\n",
++            w, h, x, y, width, height);
++      return false;
++   }
++
++   if (!drm_grab_handle(gbm_bo_get_handle(drm->bo).u32, height, stride, buffer, x, y, w, h, &visible))
++      return false;
++   RARCH_LOG("[KMS] Screenshot: bo grab %ux%u, %u non-black pixels.\n", w, h, visible);
++
++   if (!visible)
++   {
++      /* all black: try what the display controller is really showing */
++      drmModeCrtc *crtc = drmModeGetCrtc(g_drm_fd, g_crtc_id);
++      if (crtc)
++      {
++         drmModeFB *fb  = drmModeGetFB(g_drm_fd, crtc->buffer_id);
++         if (!fb)
++            RARCH_WARN("[KMS] Screenshot: drmModeGetFB failed (errno %d).\n", errno);
++         else
++         {
++            RARCH_LOG("[KMS] Screenshot: crtc fb %u handle %u (bo handle %u) %ux%u pitch %u\n",
++                  crtc->buffer_id, fb->handle, gbm_bo_get_handle(drm->bo).u32,
++                  fb->width, fb->height, fb->pitch);
++            if (     fb->handle && fb->width >= x + w && fb->height >= y + h
++                  && drm_grab_handle(fb->handle, fb->height, fb->pitch, buffer, x, y, w, h, &visible))
++               RARCH_LOG("[KMS] Screenshot: crtc fb grab %u non-black pixels.\n", visible);
++            drmModeFreeFB(fb);
++         }
++         drmModeFreeCrtc(crtc);
++      }
++   }
++   return true;
++}
++
+ static void gfx_ctx_drm_swap_interval(void *data, int interval)
+ {
+    gfx_ctx_drm_data_t *drm = (gfx_ctx_drm_data_t*)data;
+@@ -695,6 +792,7 @@ static void *gfx_ctx_drm_init(void *video_driver)
+       calloc(1, sizeof(gfx_ctx_drm_data_t));
+    unsigned video_monitor_index         = settings->uints.video_monitor_index;
+ 
++   drm_capture_ctx                      = drm;
+    if (!drm)
+       return NULL;
+    drm->fd = -1;
+diff --git a/gfx/video_driver.c b/gfx/video_driver.c
+index 529a16e..e160bfd 100644
+--- a/gfx/video_driver.c
++++ b/gfx/video_driver.c
+@@ -1274,22 +1274,17 @@ void video_switch_refresh_rate_maybe(
+       bool *video_switch_refresh_rate)
+ {
+    settings_t *settings               = config_get_ptr();
+-   video_driver_state_t *video_st     = &video_driver_st;
+ 
+    float refresh_rate                 = *refresh_rate_suggest;
+    float video_refresh_rate           = settings->floats.video_refresh_rate;
+    float pal_threshold                = DEFAULT_AUTOSWITCH_PAL_THRESHOLD;
+-   unsigned crt_switch_resolution     = settings->uints.crt_switch_resolution;
+-   unsigned autoswitch_refresh_rate   = DEFAULT_AUTOSWITCH_REFRESH_RATE;
+    unsigned video_swap_interval       = runloop_get_video_swap_interval(
+          settings->uints.video_swap_interval);
+    unsigned video_bfi                 = settings->uints.video_black_frame_insertion;
+    unsigned shader_subframes          = settings->uints.video_shader_subframes;
+-   bool vrr_runloop_enable            = settings->bools.vrr_runloop_enable;
+-   bool exclusive_fullscreen          = (video_st->flags & VIDEO_FLAG_FORCE_FULLSCREEN) || (
+-                                        settings->bools.video_fullscreen && !settings->bools.video_windowed_fullscreen);
+-   bool windowed_fullscreen           = settings->bools.video_fullscreen && settings->bools.video_windowed_fullscreen;
+-   bool all_fullscreen                = settings->bools.video_fullscreen || settings->bools.video_windowed_fullscreen;
++
++   /* AGSP: the output always stays in its one mode */
++   *video_switch_refresh_rate         = false;
+ 
+    /* Roundings to PAL & NTSC standards */
+    if      (refresh_rate > 49.00 && refresh_rate <= pal_threshold)
+@@ -1309,28 +1304,6 @@ void video_switch_refresh_rate_maybe(
+    /* Replace target rate */
+    *refresh_rate_suggest = refresh_rate;
+ 
+-   /* Try to switch display rate for the desired screen mode(s) when:
+-    * - Not already at correct rate
+-    * - 'CRT SwitchRes' OFF & 'Sync to Exact Content Framerate' OFF
+-    * - Automatic refresh rate switching not OFF
+-    */
+-    if (   (refresh_rate != video_refresh_rate)
+-        && !crt_switch_resolution
+-        && !vrr_runloop_enable
+-        && (autoswitch_refresh_rate != AUTOSWITCH_REFRESH_RATE_OFF))
+-    {
+-      *video_switch_refresh_rate = (
+-             ((autoswitch_refresh_rate == AUTOSWITCH_REFRESH_RATE_EXCLUSIVE_FULLSCREEN) && exclusive_fullscreen)
+-          || ((autoswitch_refresh_rate == AUTOSWITCH_REFRESH_RATE_WINDOWED_FULLSCREEN)  && windowed_fullscreen)
+-          || ((autoswitch_refresh_rate == AUTOSWITCH_REFRESH_RATE_ALL_FULLSCREEN)       && all_fullscreen));
+-
+-      /* Store original refresh rate on automatic change, and
+-       * restore it in deinit_core and main_quit, because not all
+-       * cores announce refresh rate via SET_SYSTEM_AV_INFO */
+-      if (     *video_switch_refresh_rate
+-            && !video_st->video_refresh_rate_original)
+-         video_st->video_refresh_rate_original = video_refresh_rate;
+-    }
+ }
+ 
+ bool video_display_server_set_refresh_rate(float hz)
+diff --git a/gfx/video_driver.h b/gfx/video_driver.h
+index ca6434c..a08042d 100644
+--- a/gfx/video_driver.h
++++ b/gfx/video_driver.h
+@@ -1131,6 +1131,9 @@ bool video_driver_texture_unload(uintptr_t *id);
+ 
+ void video_driver_build_info(video_frame_info_t *video_info);
+ 
++/* set while a screenshot of the menu is taken (tasks/task_screenshot.c) */
++extern bool screenshot_whole_screen;
++
+ void video_driver_reinit(int flags);
+ 
+ size_t video_driver_get_window_title(char *s, size_t len);
+diff --git a/input/drivers/udev_input.c b/input/drivers/udev_input.c
+index e12b536..7ffb49c 100644
+--- a/input/drivers/udev_input.c
++++ b/input/drivers/udev_input.c
+@@ -3170,6 +3170,22 @@ static int udev_input_add_device(udev_input_t *udev,
+    if (fd < 0)
+       goto end;
+ 
++   /* AGSP: a "keyboard" with joystick or gamepad buttons is a controller; the joypad driver takes care of it */
++   if (type == UDEV_INPUT_KEYBOARD)
++   {
++      if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keycaps)), keycaps) >= 0)
++      {
++         int i;
++         for (i = BTN_JOYSTICK; i < BTN_DIGI; i++)
++            if (test_bit(keycaps, i))
++            {
++               ret = -1;
++               goto end;
++            }
++         memset(keycaps, 0, sizeof(keycaps));
++      }
++   }
++
+    device = (udev_input_device_t*)calloc(1, sizeof(*device));
+    if (!device)
+       goto end;
+diff --git a/input/drivers_joypad/udev_joypad.c b/input/drivers_joypad/udev_joypad.c
+index ee1d474..f3a3ecd 100644
+--- a/input/drivers_joypad/udev_joypad.c
++++ b/input/drivers_joypad/udev_joypad.c
+@@ -19,6 +19,12 @@
+ #include <string.h>
+ #include <limits.h>
+ #include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <ctype.h>
++#include <dirent.h>
++#include <errno.h>
++#include <time.h>
+ 
+ #include <sys/types.h>
+ #include <sys/stat.h>
+@@ -28,6 +34,7 @@
+ #include <linux/types.h>
+ #endif
+ #include <linux/input.h>
++#include <linux/hidraw.h>
+ 
+ #include <retro_inline.h>
+ #include <compat/strl.h>
+@@ -40,7 +47,11 @@
+ 
+ #include "../../tasks/tasks_internal.h"
+ 
++#include "../../runloop.h"
+ #include "../../verbosity.h"
++#ifdef HAVE_MENU
++#include "../../menu/menu_driver.h"
++#endif
+ 
+ /* Udev/evdev Linux joypad driver.
+  * More complex and extremely low level,
+@@ -62,6 +73,13 @@
+    (((1UL << ((nr) % (sizeof(long) * CHAR_BIT))) & ((addr)[(nr) / (sizeof(long) * CHAR_BIT)])) != 0)
+ #define NBITS(x) ((((x) - 1) / (sizeof(long) * CHAR_BIT)) + 1)
+ 
++enum udev_dpad_source
++{
++   DPAD_KERNEL = 0,
++   DPAD_USB_REPORTS,
++   DPAD_BTPAD
++};
++
+ struct udev_joypad
+ {
+    dev_t device;  /* TODO/FIXME - unsure of alignment */
+@@ -72,6 +90,7 @@ struct udev_joypad
+    char *path;
+ 
+    int fd;
++   bool connect_pending;  /* autoconfiguration waits until the ports are sorted */
+    int num_effects;
+    int effects[2]; /* [0] - strong, [1] - weak  */
+    int32_t vid;
+@@ -90,8 +109,80 @@ struct udev_joypad
+    bool has_set_ff[2];
+    /* Deal with analog triggers that report -32767 to 32767 */
+    bool neg_trigger[NUM_AXES];
++
++   /* AGSP additions */
++   uint64_t knob_buttons;       /* menu/in-game left/right presses made from the paddle knob */
++   int knob_last;
++   int knob_steps;
++   bool gpio_keys;              /* the buttons on the console itself */
++   bool press_ignored;          /* gpio: bounce or double press */
++   uint64_t held_state;
++   unsigned held_polls;
++   bool held_logged;
++   bool dropped;                /* SYN_DROPPED seen, waiting for SYN_REPORT */
++   bool pulse;                  /* gpio: a tap was reported during the last poll */
++   bool down;                   /* gpio: button is down */
++   bool long_press_done;
++   int64_t down_since;
++   enum udev_dpad_source dpad_source;
++   int dpad_usb_slot;
++   int dpad_bt_fd;
++   unsigned dpad_bt_tries;
++   char dpad_bt_addr[24];
++   char mac[20];
++   unsigned bustype;
++   int64_t last_press;
++   int64_t last_release;
+ };
+ 
++/* Atari GameStation wireless joystick receiver: one USB device, two pads.
++ * The paddle knob is not exposed by the kernel driver, so its value is taken from the raw USB reports (usbmon). */
++struct udev_knob
++{
++   int bus;
++   int dev;
++   int endpoint;                /* 0: slot not used */
++   int value;                   /* 0..255, -1: nothing received yet */
++};
++
++/* Sony pad on USB whose d-pad is taken from the raw USB reports */
++struct udev_usb_dpad
++{
++   int used;
++   int bus;
++   int dev;
++   int type;                    /* 1: DualShock 4, 2: DualSense */
++   int hat;                     /* 0..7 clockwise from up, 8: centred, -1: nothing received yet */
++};
++
++/* message understood by the firmware's /dev/psrumble module */
++struct psrumble_msg
++{
++   uint16_t vid;
++   uint16_t pid;
++   uint8_t strong;
++   uint8_t weak;
++   uint8_t player;
++   uint8_t led_only;
++   char uniq[24];
++   char phys[40];
++};
++
++#define PSRUMBLE_DEV            "/dev/psrumble"
++#define BT_PAIR_REQUEST         "/mnt/sdcard/retroarch/bt/pair"
++#define KNOB_INVERT_FILE        "/mnt/sdcard/retroarch/knob_invert"
++#define PORTS_FILE              "/tmp/ra_ports"
++#define USBMON_FILE             "/sys/kernel/debug/usb/usbmon/0u"
++#define GPIO_PAD                7      /* the console's own buttons always sit on this pad */
++#define GPIO_DEBOUNCE_MS        600
++#define GPIO_LONG_PRESS_MS      3000
++#define KNOB_AXIS               (NUM_AXES - 1)
++
++#define VID_SONY                0x054c
++#define VID_MICROSOFT           0x045e
++#define VID_NINTENDO            0x057e
++#define PAD_IS_ATARI(pad)       ((pad)->vid == 0x20bc && (pad)->pid == 0x5500)
++
+ struct joypad_udev_entry
+ {
+    const char *devnode;
+@@ -102,6 +193,40 @@ struct joypad_udev_entry
+ static struct udev *udev_joypad_fd             = NULL;
+ static struct udev_monitor *udev_joypad_mon    = NULL;
+ static struct udev_joypad udev_pads[MAX_USERS];
++static bool udev_ports_dirty                   = false;
++static bool udev_defer_connect                 = false;
++static struct udev_knob udev_knobs[8];
++static struct udev_usb_dpad udev_usb_dpads[8];
++
++static int64_t udev_now_ms(void)
++{
++   struct timespec tv;
++   clock_gettime(CLOCK_MONOTONIC, &tv);
++   return (int64_t)tv.tv_sec * 1000 + tv.tv_nsec / 1000000;
++}
++
++/* Send a rumble or player LED message; returns true if the kernel module took it */
++static bool udev_psrumble_send(int *dev, const struct udev_joypad *pad,
++      const struct psrumble_msg *msg)
++{
++   if (*dev < 0)
++      *dev = open(PSRUMBLE_DEV, O_WRONLY | O_NONBLOCK);
++   if (*dev < 0)
++      return false;
++   return write(*dev, msg, sizeof(*msg)) == (ssize_t)sizeof(*msg);
++}
++
++static void udev_psrumble_init(struct psrumble_msg *msg,
++      const struct udev_joypad *pad, unsigned p)
++{
++   memset(msg, 0, sizeof(*msg));
++   msg->vid    = pad->vid;
++   msg->pid    = pad->pid;
++   msg->player = p & 7;
++   if (ioctl(pad->fd, EVIOCGUNIQ(sizeof(msg->uniq) - 1), msg->uniq) < 0)
++      msg->uniq[0] = '\0';
++   strlcpy(msg->phys, pad->phys, sizeof(msg->phys));
++}
+ 
+ static INLINE int16_t udev_compute_axis(const struct input_absinfo *info, int value)
+ {
+@@ -181,6 +306,160 @@ static bool udev_set_rumble_gain(unsigned i, unsigned gain)
+ }
+ #endif
+ 
++static struct udev_knob *udev_knob_find(int bus, int dev, int endpoint, bool create)
++{
++   unsigned i;
++   for (i = 0; i < ARRAY_SIZE(udev_knobs); i++)
++      if (     udev_knobs[i].endpoint
++            && udev_knobs[i].bus      == bus
++            && udev_knobs[i].dev      == dev
++            && udev_knobs[i].endpoint == endpoint)
++         return &udev_knobs[i];
++   if (create)
++      for (i = 0; i < ARRAY_SIZE(udev_knobs); i++)
++         if (!udev_knobs[i].endpoint)
++         {
++            udev_knobs[i].bus      = bus;
++            udev_knobs[i].dev      = dev;
++            udev_knobs[i].endpoint = endpoint;
++            udev_knobs[i].value    = -1;
++            return &udev_knobs[i];
++         }
++   return NULL;
++}
++
++/* 1: DualShock 4, 2: DualSense, 0: anything else */
++static int udev_sony_type(int vid, int pid)
++{
++   if (vid != VID_SONY)
++      return 0;
++   switch (pid)
++   {
++      case 0x05c4:
++      case 0x09cc:
++      case 0x0ba0:
++         return 1;
++      case 0x0ce6:
++      case 0x0df2:
++         return 2;
++   }
++   return 0;
++}
++
++/* Bluetooth address of a Sony pad (lower case), also when it is connected by USB */
++static bool udev_sony_mac(struct udev_device *dev, int fd, unsigned bustype, int pid, char *mac)
++{
++   mac[0] = '\0';
++
++   if (bustype == BUS_BLUETOOTH)
++   {
++      char *c;
++      char uniq[24] = {0};
++      if (ioctl(fd, EVIOCGUNIQ(sizeof(uniq) - 1), uniq) < 0 || !uniq[0])
++         return false;
++      for (c = uniq; *c; c++)
++         if (*c >= 'A' && *c <= 'Z')
++            *c |= 0x20;
++      strlcpy(mac, uniq, 18);
++      return true;
++   }
++
++   if (dev && bustype == BUS_USB)
++   {
++      DIR *dir;
++      int hid;
++      struct dirent *entry;
++      char path[4096];
++      char node[4096];
++      uint8_t report[64]       = {0};
++      bool dualsense           = (pid == 0x0ce6 || pid == 0x0df2);
++      const char *syspath      = NULL;
++      struct udev_device *hdev = udev_device_get_parent_with_subsystem_devtype(dev, "hid", NULL);
++
++      if (!hdev || !(syspath = udev_device_get_syspath(hdev)))
++         return false;
++      snprintf(path, sizeof(path), "%s/hidraw", syspath);
++      if (!(dir = opendir(path)))
++         return false;
++      node[0] = '\0';
++      while ((entry = readdir(dir)))
++         if (!strncmp(entry->d_name, "hidraw", 6))
++         {
++            snprintf(node, sizeof(node), "/dev/%s", entry->d_name);
++            break;
++         }
++      closedir(dir);
++      if (!node[0] || (hid = open(node, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
++         return false;
++      /* pairing information feature report */
++      report[0] = dualsense ? 0x09 : 0x12;
++      pid       = ioctl(hid, HIDIOCGFEATURE(dualsense ? 20 : 16), report);
++      close(hid);
++      if (pid < 7)
++         return false;
++      snprintf(mac, 18, "%02x:%02x:%02x:%02x:%02x:%02x",
++            report[6], report[5], report[4], report[3], report[2], report[1]);
++      return true;
++   }
++   return false;
++}
++
++/* The firmware's kernel drivers lose the d-pad of Sony pads: get it from somewhere else */
++static void udev_setup_sony_dpad(struct udev_device *dev, struct udev_joypad *pad, int fd, unsigned bustype)
++{
++   int type            = udev_sony_type(pad->vid, pad->pid);
++
++   if (!type)
++      return;
++
++   if (bustype == BUS_BLUETOOTH)
++   {
++      char *c;
++      char uniq[24]    = {0};
++      if (ioctl(fd, EVIOCGUNIQ(sizeof(uniq) - 1), uniq) >= 0 && uniq[0])
++      {
++         for (c = uniq; *c; c++)
++            if (*c >= 'a' && *c <= 'z')
++               *c     -= 0x20;
++         strlcpy(pad->dpad_bt_addr, uniq, sizeof(pad->dpad_bt_addr));
++         pad->dpad_source = DPAD_BTPAD;
++         RARCH_LOG("[udev] Pad '%s': d-pad read from btpad (%s).\n", pad->ident, pad->dpad_bt_addr);
++      }
++   }
++   else if (bustype == BUS_USB && dev)
++   {
++      struct udev_device *usb = udev_device_get_parent_with_subsystem_devtype(dev, "usb", "usb_device");
++      const char *bus         = usb ? udev_device_get_sysattr_value(usb, "busnum") : NULL;
++      const char *num         = usb ? udev_device_get_sysattr_value(usb, "devnum") : NULL;
++
++      if (bus && num)
++      {
++         int i;
++         int b                = strtol(bus, NULL, 10);
++         int d                = strtol(num, NULL, 10);
++         int slot             = -1;
++
++         for (i = 0; i < (int)ARRAY_SIZE(udev_usb_dpads) && slot < 0; i++)
++            if (udev_usb_dpads[i].used && udev_usb_dpads[i].bus == b && udev_usb_dpads[i].dev == d)
++               slot           = i;
++         for (i = 0; i < (int)ARRAY_SIZE(udev_usb_dpads) && slot < 0; i++)
++            if (!udev_usb_dpads[i].used)
++               slot           = i;
++         if (slot >= 0)
++         {
++            udev_usb_dpads[slot].used = 1;
++            udev_usb_dpads[slot].bus  = b;
++            udev_usb_dpads[slot].dev  = d;
++            udev_usb_dpads[slot].type = type;
++            udev_usb_dpads[slot].hat  = -1;
++            pad->dpad_source          = DPAD_USB_REPORTS;
++            pad->dpad_usb_slot        = slot;
++            RARCH_LOG("[udev] Pad '%s': d-pad read from USB reports (bus %d dev %d).\n", pad->ident, b, d);
++         }
++      }
++   }
++}
++
+ static int udev_add_pad(struct udev_device *dev, unsigned p, int fd, const char *path)
+ {
+    int i;
+@@ -214,6 +493,35 @@ static int udev_add_pad(struct udev_device *dev, unsigned p, int fd, const char
+       pad->vid = inputid.vendor;
+       pad->pid = inputid.product;
+    }
++
++   /* Names that select this firmware's own autoconfiguration profiles */
++   {
++      const char *driver = dev ? udev_device_get_property_value(dev, "ID_USB_DRIVER") : NULL;
++      const char *name   = NULL;
++
++      if (string_is_equal(driver, "xpad"))
++      {
++         unsigned long keys[NBITS(KEY_MAX)] = {0};
++
++         name = "Xbox Controller (xpad)";
++         if (     ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0
++               && test_bit(BTN_SELECT, keys) && !test_bit(BTN_TL, keys)) /* black/white buttons, no shoulder buttons */
++            name = "Xbox Original Controller (xpad)";
++         else if (pad->vid == VID_MICROSOFT && pad->pid == 0x028e)
++            name = "Xbox 360 Controller (xpad)";
++      }
++      else if (PAD_IS_ATARI(pad))
++         strlcpy(pad->ident, "Atari GameStation Joystick", sizeof(pad->ident));
++      else if (pad->vid == VID_NINTENDO && pad->pid == 0x2009 && inputid.bustype == BUS_BLUETOOTH)
++         name = "Nintendo Switch Pro Controller (Bluetooth)";
++
++      if (name)
++      {
++         /* match by name only */
++         strlcpy(pad->ident, name, sizeof(pad->ident));
++         pad->vid = pad->pid = 0;
++      }
++   }
+    if (ioctl(fd, EVIOCGPHYS(sizeof(pad->phys)), pad->phys) < 0)
+       pad->phys[0] = '\0';  /* Clear if unavailable */
+    else
+@@ -265,24 +573,68 @@ static int udev_add_pad(struct udev_device *dev, unsigned p, int fd, const char
+          if (abs->maximum > abs->minimum)
+          {
+             pad->axes[axes]   = udev_compute_axis(abs, abs->value);
+-            /* Deal with analog triggers that report -32767 to 32767
+-               by testing if the axis initial value is negative, allowing for
+-               for some slop (1300 =~ 4%) in an axis centred around 0.
+-               The actual work is done in udev_joypad_axis.
+-               All bets are off if you're sitting on it. Reinitialise it by unpluging
+-               and plugging back in. */
+-            if (udev_compute_axis(abs, abs->value) < -1300)
+-              pad->neg_trigger[i] = true;
++            /* Triggers that rest at the negative end of their range.
++               The actual work is done in udev_joypad_axis. */
++            if (abs->minimum < 0)
++            {
++               if (pad->axes[axes] < -24000)
++                  pad->neg_trigger[axes] = true;
++            }
++            /* unsigned axes that have not reported yet read as their minimum: treat as centred */
++            else if (abs->value <= abs->minimum)
++               pad->axes[axes]   = 0;
+             pad->axes_bind[i] = axes++;
+          }
+       }
+    }
+ 
++   if (string_is_equal(pad->ident, "gpio-keys"))
++      pad->gpio_keys = true;
++
++   if (dev && PAD_IS_ATARI(pad))
++   {
++      struct udev_device *usb  = udev_device_get_parent_with_subsystem_devtype(dev, "usb", "usb_device");
++      struct udev_device *intf = udev_device_get_parent_with_subsystem_devtype(dev, "usb", "usb_interface");
++      if (usb && intf)
++      {
++         const char *bus       = udev_device_get_sysattr_value(usb,  "busnum");
++         const char *num       = udev_device_get_sysattr_value(usb,  "devnum");
++         const char *ifn       = udev_device_get_sysattr_value(intf, "bInterfaceNumber");
++         if (bus && num && ifn)
++            udev_knob_find(strtol(bus, NULL, 10), strtol(num, NULL, 10),
++                  strtol(ifn, NULL, 10) ? 3 : 1, true);
++      }
++   }
++
++   pad->dpad_source     = DPAD_KERNEL;
++   pad->dpad_usb_slot   = -1;
++   pad->dpad_bt_fd      = -1;
++   pad->dpad_bt_tries   = 0;
++   pad->dpad_bt_addr[0] = '\0';
++   udev_setup_sony_dpad(dev, pad, fd, inputid.bustype);
++   pad->bustype         = inputid.bustype;
++   if (pad->vid == VID_SONY)
++      udev_sony_mac(dev, fd, inputid.bustype, pad->pid, pad->mac);
++
+    pad->device = st.st_rdev;
+    pad->fd     = fd;
+    pad->path   = strdup(path);
+ 
+-   if (!string_is_empty(pad->ident))
++   {
++      unsigned a;
++      size_t _len    = 0;
++      char ranges[480];
++      ranges[0]      = '\0';
++      for (a = 0; a < axes && _len < sizeof(ranges) - 40; a++)
++         _len += snprintf(ranges + _len, sizeof(ranges) - _len, " a%d[%d..%d]=%d(%d)", a,
++               pad->absinfo[a].minimum, pad->absinfo[a].maximum, pad->absinfo[a].value, pad->axes[a]);
++      RARCH_LOG("[udev] Pad #%u '%s' %04x:%04x opened: buttons=%u axes=%d%s%s\n",
++            p, pad->ident, pad->vid, pad->pid, buttons, axes, ranges, "");
++   }
++
++   if (udev_defer_connect)
++      pad->connect_pending = true;
++   else if (!string_is_empty(pad->ident))
+    {
+       input_autoconfigure_connect(
+                pad->ident,
+@@ -323,12 +675,171 @@ static int udev_add_pad(struct udev_device *dev, unsigned p, int fd, const char
+    return ret;
+ }
+ 
+-static void udev_check_device(struct udev_device *dev, const char *path)
++static void udev_free_pad(unsigned p)
++{
++   struct udev_joypad *pad = &udev_pads[p];
++
++   if (PAD_IS_ATARI(pad))
++      memset(udev_knobs, 0, sizeof(udev_knobs));
++   if (pad->fd >= 0)
++      close(pad->fd);
++   if (pad->dpad_source == DPAD_BTPAD && pad->dpad_bt_fd >= 0)
++      close(pad->dpad_bt_fd);
++   if (pad->dpad_source == DPAD_USB_REPORTS && pad->dpad_usb_slot >= 0)
++      udev_usb_dpads[pad->dpad_usb_slot].used = 0;
++   if (pad->path)
++      free(pad->path);
++
++   memset(pad, 0, sizeof(*pad));
++   pad->fd                 = -1;
++}
++
++/* Tell the other programs of the firmware which event device sits on which port */
++static void udev_write_ports_file(void)
++{
++   int i;
++   FILE *f = fopen(PORTS_FILE ".tmp", "w");
++
++   if (!f)
++      return;
++   for (i = 0; i < MAX_USERS; i++)
++      if (udev_pads[i].fd >= 0 && !string_is_empty(udev_pads[i].path))
++      {
++         const char *name = strrchr(udev_pads[i].path, '/');
++         fprintf(f, "%d %s\n", i + 1, name ? name + 1 : udev_pads[i].path);
++      }
++   fclose(f);
++   rename(PORTS_FILE ".tmp", PORTS_FILE);
++}
++
++/* Show the port number on the player LEDs of Sony pads */
++static void udev_update_player_leds(void)
+ {
+    int i;
+-   int ret;
++   static char done[MAX_USERS][NAME_MAX_LENGTH];
++   static int dev = -1;
++
++   for (i = 0; i < MAX_USERS; i++)
++   {
++      struct udev_joypad *pad = &udev_pads[i];
++
++      if (pad->fd < 0 || string_is_empty(pad->path))
++         done[i][0] = '\0';
++      else if (pad->vid == VID_SONY && pad->num_effects < 2 && strcmp(done[i], pad->path))
++      {
++         bool sent;
++         struct psrumble_msg msg;
++
++         udev_psrumble_init(&msg, pad, i);
++         msg.led_only = 1;
++         sent         = udev_psrumble_send(&dev, pad, &msg);
++         if (dev < 0)
++            return;
++         RARCH_LOG("[udev] Player LED pad #%d (%04x:%04x): %s\n", i, msg.vid, msg.pid,
++               sent ? "sent" : strerror(errno));
++         if (sent)
++            strlcpy(done[i], pad->path, sizeof(done[i]));
++      }
++   }
++}
++
++struct udev_pad_move
++{
++   char path[256];
++   dev_t device;
++   char ident[96];
++   unsigned from;
++   unsigned to;
++   bool pending;
++};
++
++/* Ports without gaps: ordinary pads first, the wireless Atari joysticks after them, and the console's own buttons on
++ * their fixed pad. */
++static void udev_sort_ports(void)
++{
++   struct udev_pad_move move[MAX_USERS];
++   int i, j, pass;
++   int count        = 0;
++   unsigned next    = 0;
++   bool changed     = false;
++
++   udev_ports_dirty = false;
++
++   for (pass = 0; pass < 2; pass++)
++      for (i = 0; i < MAX_USERS; i++)
++      {
++         struct udev_joypad *pad = &udev_pads[i];
++
++         if (pad->fd < 0 || string_is_empty(pad->path))
++            continue;
++         if (i == GPIO_PAD && string_is_equal(pad->ident, "gpio-keys"))
++            continue;
++         if (PAD_IS_ATARI(pad) != (pass == 1))
++            continue;
++         strlcpy(move[count].path,  pad->path,  sizeof(move[count].path));
++         strlcpy(move[count].ident, pad->ident, sizeof(move[count].ident));
++         move[count].device  = pad->device;
++         move[count].from    = i;
++         move[count].pending = pad->connect_pending;
++         count++;
++      }
++
++   for (i = 0; i < count; i++)
++   {
++      if (next == GPIO_PAD)
++         next++;
++      move[i].to = next++;
++      if (move[i].to != move[i].from)
++         changed = true;
++   }
++
++   if (changed)
++   {
++      for (i = 0; i < count; i++)
++         if (move[i].to != move[i].from)
++            udev_free_pad(move[i].from);
++
++      for (i = 0; i < count; i++)
++      {
++         int fd;
++         struct udev_device *dev;
++
++         if (     move[i].to == move[i].from
++               || udev_pads[move[i].to].fd >= 0
++               || (fd = udev_open_joystick(move[i].path)) < 0)
++            continue;
++         dev = udev_device_new_from_devnum(udev_joypad_fd, 'c', move[i].device);
++         if (udev_add_pad(dev, move[i].to, fd, move[i].path) == -1)
++            close(fd);
++         if (dev)
++            udev_device_unref(dev);
++         RARCH_LOG("[udev] Moved %s from pad #%d to pad #%d.\n", move[i].path, move[i].from, move[i].to);
++      }
++
++      /* ports that are empty now */
++      for (i = 0; i < count; i++)
++      {
++         bool taken = false;
++         if (move[i].to == move[i].from)
++            continue;
++         for (j = 0; j < count; j++)
++            taken |= (move[j].to == move[i].from);
++         if (!taken && !move[i].pending && udev_pads[move[i].from].fd < 0)
++            input_autoconfigure_disconnect(move[i].from, move[i].ident);
++      }
++   }
++
++   udev_write_ports_file();
++   udev_update_player_leds();
++}
++
++static void udev_check_device(struct udev_device *dev, const char *path)
++{
++   int i, ret;
+    int pad, fd;
+    struct stat st;
++   char name[64];
++   struct input_id id = {0};
+ 
+    if (stat(path, &st) < 0)
+       return;
+@@ -350,27 +861,62 @@ static void udev_check_device(struct udev_device *dev, const char *path)
+    if ((fd = udev_open_joystick(path)) < 0)
+       return;
+ 
+-   if (udev_add_pad(dev, pad, fd, path) == -1)
++   name[0] = '\0';
++   if (     ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0
++         && string_is_equal(name, "gpio-keys")
++         && udev_pads[GPIO_PAD].fd < 0)
++      pad  = GPIO_PAD;
++
++   /* A Sony pad that is charging shows up both on USB and on Bluetooth: keep the first one */
++   if (ioctl(fd, EVIOCGID, &id) >= 0 && udev_sony_type(id.vendor, id.product))
+    {
+-      RARCH_ERR("[udev] Failed to add pad: %s.\n", path);
+-      close(fd);
++      bool duplicate = false;
++      bool have_mac  = udev_sony_mac(dev, fd, id.bustype, id.product, name);
++
++      for (i = 0; i < MAX_USERS && !duplicate; i++)
++      {
++         struct udev_joypad *other = &udev_pads[i];
++         if (     other->fd < 0
++               || other->vid != VID_SONY || other->pid != id.product
++               || other->bustype == id.bustype)
++            continue;
++         if (have_mac && other->mac[0])
++            duplicate = !strcmp(other->mac, name);
++         else
++            duplicate = (id.bustype == BUS_USB && other->bustype == BUS_BLUETOOTH);
++      }
++      RARCH_LOG("[udev] Sony pad %04x:%04x bus=%d mac=%s duplicate=%d\n",
++            id.vendor, id.product, id.bustype, have_mac ? name : "?", duplicate);
++      if (duplicate)
++      {
++         close(fd);
++         return;
++      }
+    }
+-}
+ 
+-static void udev_free_pad(unsigned pad)
+-{
+-   if (udev_pads[pad].fd >= 0)
+-      close(udev_pads[pad].fd);
++   udev_defer_connect = true;
++   ret                = udev_add_pad(dev, pad, fd, path);
++   udev_defer_connect = false;
+ 
+-   if (udev_pads[pad].path)
+-      free(udev_pads[pad].path);
+-   udev_pads[pad].path = NULL;
+-   if (!string_is_empty(udev_pads[pad].ident))
+-      udev_pads[pad].ident[0] = '\0';
++   if (ret == -1)
++   {
++      RARCH_ERR("[udev] Failed to add pad: %s.\n", path);
++      close(fd);
++      return;
++   }
+ 
+-   memset(&udev_pads[pad], 0, sizeof(udev_pads[pad]));
++   udev_ports_dirty   = true;
++   udev_sort_ports();
+ 
+-   udev_pads[pad].fd    = -1;
++   for (i = 0; i < MAX_USERS; i++)
++   {
++      struct udev_joypad *p = &udev_pads[i];
++      if (p->fd < 0 || !p->connect_pending)
++         continue;
++      p->connect_pending    = false;
++      if (!string_is_empty(p->ident))
++         input_autoconfigure_connect(p->ident, NULL, p->phys, udev_joypad.ident, i, p->vid, p->pid);
++   }
+ }
+ 
+ static void udev_joypad_remove_device(const char *path)
+@@ -384,11 +930,52 @@ static void udev_joypad_remove_device(const char *path)
+       {
+          input_autoconfigure_disconnect(i, udev_pads[i].ident);
+          udev_free_pad(i);
++         udev_ports_dirty = true;
+          break;
+       }
+    }
+ }
+ 
++/* The kernel dropped events of this pad: read its present state again */
++static void udev_reread_state(struct udev_joypad *pad, unsigned p)
++{
++   int i;
++   unsigned long keys[NBITS(KEY_MAX)]   = {0};
++   unsigned long keybit[NBITS(KEY_MAX)] = {0};
++
++   if (pad->gpio_keys)
++      return;
++
++   if (ioctl(pad->fd, EVIOCGKEY(sizeof(keys)), keys) >= 0)
++   {
++      if (ioctl(pad->fd, EVIOCGBIT(EV_KEY, sizeof(keybit)), keybit) < 0)
++         memset(keybit, 0, sizeof(keybit));
++      pad->buttons = 0;
++      for (i = 1; i < KEY_MAX; i++)
++         if (test_bit(i, keys) && test_bit(i, keybit))
++            BIT64_SET(pad->buttons, pad->button_bind[i]);
++   }
++
++   for (i = 0; i < ABS_MISC; i++)
++   {
++      struct input_absinfo abs;
++      if (ioctl(pad->fd, EVIOCGABS(i), &abs) < 0)
++         continue;
++      if (i >= ABS_HAT0X && i <= ABS_HAT3Y)
++         pad->hats[(i - ABS_HAT0X) >> 1][(i - ABS_HAT0X) & 1] = abs.value;
++      else if (abs.minimum < abs.maximum)
++      {
++         unsigned axis = pad->axes_bind[i];
++         if (     axis < NUM_AXES
++               && pad->absinfo[axis].maximum == abs.maximum
++               && pad->absinfo[axis].minimum == abs.minimum)
++            pad->axes[axis] = udev_compute_axis(&abs, abs.value);
++      }
++   }
++
++   RARCH_LOG("[udev] Events were lost on pad #%u; state re-read.\n", p);
++}
++
+ static void udev_joypad_destroy(void)
+ {
+    int i;
+@@ -415,7 +1002,33 @@ static bool udev_set_rumble(unsigned i,
+    if (pad->fd < 0)
+       return false;
+    if (pad->num_effects < 2)
+-      return false;
++   {
++      /* no force feedback in the kernel driver: the firmware's psrumble module does it */
++      static int dev = -1;
++      bool sent;
++      struct psrumble_msg msg;
++
++      if (pad->vid != VID_SONY && pad->vid != VID_MICROSOFT)
++         return false;
++      if (effect != RETRO_RUMBLE_STRONG && effect != RETRO_RUMBLE_WEAK)
++         return false;
++      if (pad->strength[effect] == strength)
++         return true;
++      pad->strength[effect] = strength;
++
++      udev_psrumble_init(&msg, pad, i);
++      msg.strong = pad->strength[RETRO_RUMBLE_STRONG] >> 8;
++      msg.weak   = pad->strength[RETRO_RUMBLE_WEAK] >> 8;
++      sent       = udev_psrumble_send(&dev, pad, &msg);
++      if (dev < 0)
++      {
++         RARCH_ERR("[udev] Rumble: " PSRUMBLE_DEV " is not available.\n");
++         return false;
++      }
++      RARCH_LOG("[udev] Rumble pad #%u (%04x:%04x) strong=%u weak=%u: %s\n", i, msg.vid, msg.pid,
++            msg.strong, msg.weak, sent ? "sent" : strerror(errno));
++      return sent;
++   }
+ 
+    old_strength = pad->strength[effect];
+    if (old_strength != strength)
+@@ -493,6 +1106,267 @@ static bool udev_joypad_poll_hotplug_available(struct udev_monitor *dev)
+    return (poll(&fds, 1, 0) == 1) && (fds.revents & POLLIN);
+ }
+ 
++/* Value of byte number idx in usbmon's text form ("01020304 05060708 ..."), -1 if not there */
++static int udev_usbmon_byte(const char *data, unsigned idx)
++{
++   char hex[3];
++   unsigned word;
++   unsigned pos = (idx & 3) * 2;
++
++   for (word = idx >> 2; word; word--)
++   {
++      if (!(data = strchr(data, ' ')))
++         return -1;
++      data++;
++   }
++   if (strlen(data) < pos + 2 || data[pos] == ' ' || data[pos + 1] == ' ')
++      return -1;
++   hex[0] = data[pos];
++   hex[1] = data[pos + 1];
++   hex[2] = '\0';
++   return strtol(hex, NULL, 16);
++}
++
++/* Paddle knobs and Sony d-pads come from the raw USB reports */
++static void udev_poll_usbmon(void)
++{
++   int lines;
++   static int fd = -2;
++
++   if (fd == -2)
++      fd = open(USBMON_FILE, O_RDONLY | O_NONBLOCK);
++   if (fd < 0)
++      return;
++
++   for (lines = 0; lines < 1024; lines++)
++   {
++      int i, bus, dev, endpoint;
++      char buf[512];
++      char *line, *data;
++      struct udev_knob *knob;
++      ssize_t _len = read(fd, buf, sizeof(buf) - 1);
++
++      if (_len <= 0)
++         break;
++      buf[_len] = '\0';
++      /* completed interrupt-in transfers */
++      if (     !(line = strstr(buf, " C Ii:"))
++            || sscanf(line + 6, "%d:%d:%d", &bus, &dev, &endpoint) != 3
++            || !(data = strstr(line, " = ")))
++         continue;
++      data += 3;
++
++      for (i = 0; i < (int)ARRAY_SIZE(udev_usb_dpads); i++)
++      {
++         struct udev_usb_dpad *d = &udev_usb_dpads[i];
++         if (d->used && d->bus == bus && d->dev == dev)
++         {
++            int hat = udev_usbmon_byte(data, d->type == 2 ? 8 : 5);
++            if (udev_usbmon_byte(data, 0) == 1 && hat >= 0)
++               d->hat = hat & 0x0f;
++         }
++      }
++
++      if ((knob = udev_knob_find(bus, dev, endpoint & 0x7f, false)))
++      {
++         int value = udev_usbmon_byte(data, 7);
++         if (value >= 0)
++            knob->value = value;
++      }
++   }
++}
++
++static bool udev_menu_is_open(void)
++{
++#ifdef HAVE_MENU
++   return (menu_state_get_ptr()->flags & MENU_ST_FLAG_ALIVE) ? true : false;
++#else
++   return false;
++#endif
++}
++
++/* In a game the paddle knob is an analog axis, and turning it also presses left/right */
++static void udev_poll_knob(struct udev_joypad *pad, unsigned p)
++{
++   unsigned i;
++   bool active       = false;
++
++   pad->axes[KNOB_AXIS] = 0;
++   pad->knob_buttons    = 0;
++
++   for (i = 0; i < ARRAY_SIZE(udev_knobs) && !active; i++)
++      active = udev_knobs[i].endpoint && udev_knobs[i].value >= 0 && !udev_menu_is_open();
++
++   if (active)
++   {
++      /* the n-th joystick uses the n-th knob */
++      unsigned n = 0;
++      for (i = 0; i < p; i++)
++         if (udev_pads[i].fd >= 0 && PAD_IS_ATARI(&udev_pads[i]))
++            n++;
++      for (i = 0; i < ARRAY_SIZE(udev_knobs); i++)
++         if (udev_knobs[i].endpoint && n-- == 0)
++         {
++            if (udev_knobs[i].value >= 0)
++               pad->axes[KNOB_AXIS] = (udev_knobs[i].value * 2 - 255) * 0x7fff / 255;
++            break;
++         }
++   }
++
++   if (udev_menu_is_open())
++      pad->knob_steps = 0;
++   else
++   {
++      int pos     = (pad->axes[KNOB_AXIS] + 0x7fff) * 255 / 0xfffe;
++      int diff    = pos - pad->knob_last;
++      bool invert = access(KNOB_INVERT_FILE, F_OK) == 0;
++
++      if (pad->knob_last >= 0 && diff >= -100 && diff <= 100)
++      {
++         if (diff >= 2)
++            pad->knob_steps = 6;
++         else if (diff <= -2)
++            pad->knob_steps = -6;
++      }
++      pad->knob_last = pos;
++
++      if (pad->knob_steps > 0)
++      {
++         pad->knob_buttons = invert ? 1 : 8;
++         pad->knob_steps--;
++      }
++      else if (pad->knob_steps < 0)
++      {
++         pad->knob_buttons = invert ? 8 : 1;
++         pad->knob_steps++;
++      }
++   }
++}
++
++/* The console's own buttons: a tap is reported when the button is released, holding it for three seconds starts
++ * Bluetooth pairing. */
++static void udev_gpio_button(struct udev_joypad *pad, uint16_t code, int32_t value)
++{
++   int64_t now = udev_now_ms();
++
++   if (value == 1)
++   {
++      if (     now - pad->last_press   < GPIO_DEBOUNCE_MS
++            || now - pad->last_release < GPIO_DEBOUNCE_MS)
++      {
++         pad->press_ignored = true;
++         return;
++      }
++      pad->press_ignored    = false;
++      pad->last_press       = now;
++      pad->down             = true;
++      pad->long_press_done  = false;
++      pad->down_since       = now;
++   }
++   else if (value == 0)
++   {
++      pad->last_release     = now;
++      if (pad->press_ignored)
++      {
++         pad->press_ignored = false;
++         return;
++      }
++      if (pad->down && !pad->long_press_done)
++      {
++         pad->pulse         = true;
++         BIT64_SET(pad->buttons, pad->button_bind[code]);
++      }
++      pad->down             = false;
++   }
++}
++
++static void udev_apply_dpad(struct udev_joypad *pad, int hat)
++{
++   static const struct { uint16_t key; uint16_t hats; } dir[4] = {
++      { KEY_UP,    (1 << 7) | (1 << 0) | (1 << 1) },
++      { KEY_RIGHT, (1 << 1) | (1 << 2) | (1 << 3) },
++      { KEY_DOWN,  (1 << 3) | (1 << 4) | (1 << 5) },
++      { KEY_LEFT,  (1 << 5) | (1 << 6) | (1 << 7) }
++   };
++   unsigned i;
++   for (i = 0; i < 4; i++)
++   {
++      if (dir[i].hats & (1 << hat))
++         BIT64_SET(pad->buttons, pad->button_bind[dir[i].key]);
++      else
++         BIT64_CLEAR(pad->buttons, pad->button_bind[dir[i].key]);
++   }
++}
++
++static void udev_poll_dpad(struct udev_joypad *pad)
++{
++   int hat = -1;
++
++   if (pad->dpad_source == DPAD_BTPAD)
++   {
++      if (pad->dpad_bt_fd < 0 && (pad->dpad_bt_tries++ % 30) == 0)
++      {
++         char path[80];
++         snprintf(path, sizeof(path), "/tmp/btdpad/%s", pad->dpad_bt_addr);
++         pad->dpad_bt_fd = open(path, O_RDONLY | O_CLOEXEC);
++      }
++      if (pad->dpad_bt_fd >= 0)
++      {
++         uint8_t b;
++         if (pread(pad->dpad_bt_fd, &b, 1, 0) == 1)
++            hat = b & 0x0f;
++      }
++   }
++   else if (pad->dpad_source == DPAD_USB_REPORTS && pad->dpad_usb_slot >= 0)
++      hat = udev_usb_dpads[pad->dpad_usb_slot].hat;
++
++   if (hat >= 0)
++      udev_apply_dpad(pad, hat);
++}
++
++/* A pad whose state has not changed for 240 polls (4 s) although something is pressed: log what the kernel says about
++ * it and read the state again, in case an event got lost. */
++static void udev_check_held(struct udev_joypad *pad, unsigned p)
++{
++   unsigned i;
++   uint64_t state = pad->buttons | pad->knob_buttons;
++
++   for (i = 0; i < NUM_HATS; i++)
++      if (pad->hats[i][0] || pad->hats[i][1])
++         state |= UINT64_C(1) << 63;
++   for (i = 0; i < NUM_AXES; i++)
++      if (     !pad->neg_trigger[i]
++            && (pad->axes[i] > 16000 || pad->axes[i] < -16000)
++            && (pad->absinfo[i].minimum < 0 || pad->axes[i] >= 0 || i < 3))
++         state ^= (uint64_t)(i + 1) * UINT64_C(0x9E3779B97F4A7C15);
++
++   if (!state || state != pad->held_state)
++   {
++      pad->held_state  = state;
++      pad->held_polls  = 0;
++      pad->held_logged = false;
++   }
++   else if (++pad->held_polls == 240 && !pad->held_logged)
++   {
++      char axes[400];
++      size_t _len                        = 0;
++      unsigned long keys[NBITS(KEY_MAX)] = {0};
++
++      axes[0] = '\0';
++      for (i = 0; i < NUM_AXES && _len < sizeof(axes) - 30; i++)
++         if (pad->axes[i])
++            _len += snprintf(axes + _len, sizeof(axes) - _len, " a%d=%d", i, pad->axes[i]);
++      RARCH_LOG("[udev] Pad #%u '%s' held for 4 s: buttons=%llx knob=%llx hat0=%d,%d%s\n", p, pad->ident,
++            (unsigned long long)pad->buttons, (unsigned long long)pad->knob_buttons,
++            pad->hats[0][0], pad->hats[0][1], axes);
++      if (ioctl(pad->fd, EVIOCGKEY(sizeof(keys)), keys) >= 0)
++         RARCH_LOG("[udev] Pad #%u kernel key state: up=%d left=%d right=%d down=%d\n", p,
++               test_bit(KEY_UP, keys), test_bit(KEY_LEFT, keys), test_bit(KEY_RIGHT, keys), test_bit(KEY_DOWN, keys));
++      pad->held_logged = true;
++      udev_reread_state(pad, p);
++   }
++}
++
+ static void udev_joypad_poll(void)
+ {
+    unsigned p;
+@@ -509,8 +1383,9 @@ static void udev_joypad_poll(void)
+ 
+          if (val && string_is_equal(val, "1") && devnode)
+          {
++            if (!action) { }
+             /* Hotplug add */
+-            if (string_is_equal(action, "add"))
++            else if (string_is_equal(action, "add"))
+                udev_check_device(dev, devnode);
+             /* Hotplug removal */
+             else if (string_is_equal(action, "remove"))
+@@ -527,6 +1402,11 @@ static void udev_joypad_poll(void)
+       }
+    }
+ 
++   if (udev_ports_dirty)
++      udev_sort_ports();
++
++   udev_poll_usbmon();
++
+    for (p = 0; p < MAX_USERS; p++)
+    {
+       int i;
+@@ -534,9 +1414,30 @@ static void udev_joypad_poll(void)
+       struct input_event events[32];
+       struct udev_joypad *pad = &udev_pads[p];
+ 
++      if (pad->pulse)
++      {
++         pad->buttons = 0;
++         pad->pulse   = false;
++      }
++
+       if (pad->fd < 0)
+          continue;
+ 
++      if (     pad->down && !pad->long_press_done
++            && udev_now_ms() - pad->down_since >= GPIO_LONG_PRESS_MS)
++      {
++         static const char msg[] = "Bluetooth pairing mode - put the controller in pairing mode";
++         FILE *f              = fopen(BT_PAIR_REQUEST, "w");
++         pad->long_press_done = true;
++         if (f)
++            fclose(f);
++         runloop_msg_queue_push(msg, sizeof(msg) - 1, 1, 240, true, NULL,
++               MESSAGE_QUEUE_ICON_DEFAULT, MESSAGE_QUEUE_CATEGORY_INFO);
++      }
++
++      if (PAD_IS_ATARI(pad))
++         udev_poll_knob(pad, p);
++
+       while ((_len = read(pad->fd, events, sizeof(events))) > 0)
+       {
+          _len /= sizeof(*events);
+@@ -546,12 +1447,28 @@ static void udev_joypad_poll(void)
+             uint16_t code = events[i].code;
+             int32_t value = events[i].value;
+ 
++            /* after lost events everything up to the next report is stale */
++            if (pad->dropped && type != EV_SYN)
++               continue;
++
+             switch (type)
+             {
++               case EV_SYN:
++                  if (code == SYN_DROPPED)
++                     pad->dropped = true;
++                  else if (code == SYN_REPORT && pad->dropped)
++                  {
++                     pad->dropped = false;
++                     udev_reread_state(pad, p);
++                  }
++                  break;
++
+                case EV_KEY:
+                   if (code > 0 && code < KEY_MAX)
+                   {
+-                     if (value)
++                     if (pad->gpio_keys)
++                        udev_gpio_button(pad, code, value);
++                     else if (value)
+                         BIT64_SET(pad->buttons, pad->button_bind[code]);
+                      else
+                         BIT64_CLEAR(pad->buttons, pad->button_bind[code]);
+@@ -590,6 +1507,9 @@ static void udev_joypad_poll(void)
+             }
+          }
+       }
++
++      udev_poll_dpad(pad);
++      udev_check_held(pad, p);
+    }
+ }
+ 
+@@ -645,6 +1565,9 @@ static void *udev_joypad_init(void *data)
+ 
+    udev_enumerate_unref(enumerate);
+ 
++   if (udev_ports_dirty)
++      udev_sort_ports();
++
+    return (void*)-1;
+ 
+ error:
+@@ -680,7 +1603,7 @@ static int32_t udev_joypad_button_state(
+       /* hat requested and no hat button down */
+    }
+    else if (joykey < UDEV_NUM_BUTTONS)
+-      return (BIT64_GET(pad->buttons, joykey));
++      return (BIT64_GET(pad->buttons | pad->knob_buttons, joykey));
+    return 0;
+ }
+ 
+@@ -700,8 +1623,10 @@ static void udev_joypad_get_buttons(unsigned port, input_bits_t *state)
+ 
+ 	if (pad)
+    {
+-		BITS_COPY64_PTR( state, pad->buttons );
+-	}
++      /* via a variable: the macro does not put its argument in brackets */
++      uint64_t buttons = pad->buttons | pad->knob_buttons;
++      BITS_COPY64_PTR(state, buttons);
++   }
+    else
+       BIT256_CLEAR_ALL_PTR(state);
+ }
+@@ -712,24 +1637,18 @@ static int16_t udev_joypad_axis_state(
+ {
+    if (AXIS_NEG_GET(joyaxis) < NUM_AXES)
+    {
+-      int16_t val = pad->axes[AXIS_NEG_GET(joyaxis)];
+-      /* Deal with analog triggers that report -32767 to 32767 */
+-      if ((
+-               (AXIS_NEG_GET(joyaxis) == ABS_Z) ||
+-               (AXIS_NEG_GET(joyaxis) == ABS_RZ))
+-            && (pad->neg_trigger[AXIS_NEG_GET(joyaxis)]))
+-         val = (val + 0x7fff) / 2;
+-      if (val < 0)
+-         return val;
++      /* a trigger that rests at its negative end only has a positive direction */
++      if (!pad->neg_trigger[AXIS_NEG_GET(joyaxis)])
++      {
++         int16_t val = pad->axes[AXIS_NEG_GET(joyaxis)];
++         if (val < 0)
++            return val;
++      }
+    }
+    else if (AXIS_POS_GET(joyaxis) < NUM_AXES)
+    {
+       int16_t val = pad->axes[AXIS_POS_GET(joyaxis)];
+-      /* Deal with analog triggers that report -32767 to 32767 */
+-      if ((
+-               (AXIS_POS_GET(joyaxis) == ABS_Z) ||
+-               (AXIS_POS_GET(joyaxis) == ABS_RZ))
+-            && (pad->neg_trigger[AXIS_POS_GET(joyaxis)]))
++      if (pad->neg_trigger[AXIS_POS_GET(joyaxis)])
+          val = (val + 0x7fff) / 2;
+       if (val > 0)
+          return val;
+diff --git a/libretro-common/audio/audio_mixer.c b/libretro-common/audio/audio_mixer.c
+index e490052..979ce53 100644
+--- a/libretro-common/audio/audio_mixer.c
++++ b/libretro-common/audio/audio_mixer.c
+@@ -1305,7 +1305,9 @@ again:
+          memcpy(voice->types.mp3.buffer, temp_buffer,
+                temp_samples * sizeof(float));
+       voice->types.mp3.position = 0;
+-      voice->types.mp3.samples  = voice->types.mp3.buf_samples;
++      /* AGSP: buf_samples is the size of the buffer, not what was decoded (clicks and echoes at the end of a sound) */
++      voice->types.mp3.samples  = voice->types.mp3.resampler
++            ? info.output_frames * 2 : temp_samples;
+    }
+ 
+    pcm = voice->types.mp3.buffer + voice->types.mp3.position;
+diff --git a/network/drivers_wifi/nmcli.c b/network/drivers_wifi/nmcli.c
+index ae9609b..f303b20 100644
+--- a/network/drivers_wifi/nmcli.c
++++ b/network/drivers_wifi/nmcli.c
+@@ -15,11 +15,21 @@
+ 
+ #include <time.h>
+ #include <compat/strl.h>
++/* AGSP: this console has no NetworkManager. The driver keeps the "nmcli" name so that existing settings go on working,
++ * but every request goes to the firmware's /usr/bin/wifictl script (wpa_supplicant + udhcpc). It is started without a
++ * shell, so network names and passwords may contain any character. */
++
+ #include <file/file_path.h>
+ #include <array/rbuf.h>
++#include <compat/strl.h>
+ #include <string/stdstring.h>
+ #include <retro_miscellaneous.h>
+ #include <string.h>
++#include <stdlib.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/types.h>
++#include <sys/wait.h>
+ 
+ #include <libretro.h>
+ 
+@@ -28,11 +38,61 @@
+ #include "../../configuration.h"
+ #include "../../verbosity.h"
+ 
++#define WIFICTL "/usr/bin/wifictl"
++
+ typedef struct
+ {
+    wifi_network_scan_t scan;
+ } nmcli_t;
+ 
++/* Run wifictl and collect what it prints; true if it exits with 0 */
++static bool wifictl_run(const char *const argv[], char *out, size_t len)
++{
++   char buf[512];
++   ssize_t got;
++   int fds[2]  = {-1, -1};
++   int status  = 0;
++   size_t used = 0;
++   pid_t pid;
++
++   if (out && len)
++      out[0] = '\0';
++
++   if (pipe(fds) < 0)
++      return false;
++
++   if ((pid = fork()) < 0)
++   {
++      close(fds[0]);
++      close(fds[1]);
++      return false;
++   }
++
++   if (pid == 0)
++   {
++      dup2(fds[1], STDOUT_FILENO);
++      close(fds[0]);
++      close(fds[1]);
++      execv(WIFICTL, (char *const*)argv);
++      _exit(127);
++   }
++
++   close(fds[1]);
++   while ((got = read(fds[0], buf, sizeof(buf))) > 0)
++   {
++      if (out && used + 1 < len)
++      {
++         size_t n = MIN((size_t)got, len - used - 1);
++         memcpy(out + used, buf, n);
++         used     += n;
++         out[used] = '\0';
++      }
++   }
++   close(fds[0]);
++   waitpid(pid, &status, 0);
++   return WIFEXITED(status) && WEXITSTATUS(status) == 0;
++}
++
+ static void *nmcli_init(void)
+ {
+    nmcli_t *nmcli = (nmcli_t*)calloc(1, sizeof(nmcli_t));
+@@ -60,82 +120,67 @@ static void nmcli_stop(void *data) { }
+ 
+ static bool nmcli_enable(void* data, bool enabled)
+ {
+-   int ret = 0;
+-
+-   if (enabled)
+-      ret = system("nmcli radio wifi on");
+-   else
+-      ret = system("nmcli radio wifi off");
+-
+-   return WIFEXITED(ret) && WEXITSTATUS(ret) == 0;
++   const char *argv[4] = {"wifictl", "radio", NULL, NULL};
++   argv[2]             = enabled ? "on" : "off";
++   return wifictl_run(argv, NULL, 0);
+ }
+ 
+ static bool nmcli_connection_info(void *data, wifi_network_info_t *netinfo)
+ {
+-   FILE *cmd_file = NULL;
+-   char line[512];
+-   bool connected = false;
++   char line[128];
++   const char *argv[3] = {"wifictl", "current", NULL};
+ 
+-   cmd_file = popen("nmcli --terse --fields NAME,TYPE connection show --active | awk -F: '$2 ~ /^(wifi|802-11-wireless)$/ { print $1 }'", "r");
+-
+-   connected = fgets(line, sizeof(line), cmd_file) != NULL;
+-   pclose(cmd_file);
++   wifictl_run(argv, line, sizeof(line));
++   string_trim_whitespace(line);
+    if (netinfo)
+    {
+-      string_trim_whitespace(line);
+       strlcpy(netinfo->ssid, line, sizeof(netinfo->ssid));
+-      netinfo->connected = connected;
++      netinfo->connected = line[0] != '\0';
+    }
+ 
+-   return connected;
++   return line[0] != '\0';
+ }
+ 
++/* One network per line: "*" or " " (connected), "1" or "0" (password known), name; separated by tabs */
+ static void nmcli_scan(void *data)
+ {
+-   char line[512];
+-   nmcli_t *nmcli = (nmcli_t*)data;
+-   FILE *cmd_file = NULL;
+-   char cmd[256];
+-   int ret = 0;
+-   bool has_profile = false;
++   char list[8192];
++   char *line          = list;
++   nmcli_t *nmcli      = (nmcli_t*)data;
++   const char *argv[3] = {"wifictl", "list", NULL};
+ 
+    nmcli->scan.scan_time = time(NULL);
+ 
+    if (nmcli->scan.net_list)
+       RBUF_FREE(nmcli->scan.net_list);
+ 
+-   cmd_file = popen("nmcli --terse --fields IN-USE,SSID dev wifi", "r");
+-   while (fgets(line, sizeof(line), cmd_file))
+-   {
+-      wifi_network_info_t entry;
+-      memset(&entry, 0, sizeof(entry));
+-
+-      entry.connected = line[0] == '*';
+-
+-      line[0] = ' '; /* skip the '*' */
+-      line[1] = ' '; /* skip the ':' */
+-      string_trim_whitespace_right(line);
+-      string_trim_whitespace_left(line);
+-
+-      if (line[0] == '\0')
+-         continue;
++   wifictl_run(argv, list, sizeof(list));
+ 
+-      strlcpy(entry.ssid, line, sizeof(entry.ssid));
+-
+-      /* Check if there is a profile for this ssid */
+-      snprintf(cmd, sizeof(cmd),
+-            "nmcli --terse --fields NAME,TYPE connection show | grep '^%s:'",
+-            entry.ssid);
+-      ret = system(cmd);
+-      has_profile = WIFEXITED(ret) && WEXITSTATUS(ret) == 0;
+-      /* If there is a profile attached to that ssid, we assume it contains a
+-       * password. If the password is wrong save_password will be set to false
+-       * after a failing attempt to connect. */
+-      entry.saved_password = has_profile;
+-
+-      RBUF_PUSH(nmcli->scan.net_list, entry);
++   while (*line)
++   {
++      char *saved;
++      char *next = strchr(line, '\n');
++      if (next)
++         *next   = '\0';
++
++      if ((saved = strchr(line, '\t')))
++      {
++         char *ssid = strchr(saved + 1, '\t');
++         if (ssid && ssid[1])
++         {
++            wifi_network_info_t entry;
++            memset(&entry, 0, sizeof(entry));
++            entry.connected      = line[0]  == '*';
++            entry.saved_password = saved[1] == '1';
++            strlcpy(entry.ssid, ssid + 1, sizeof(entry.ssid));
++            RBUF_PUSH(nmcli->scan.net_list, entry);
++         }
++      }
++
++      if (!next)
++         break;
++      line = next + 1;
+    }
+-   pclose(cmd_file);
+ }
+ 
+ static wifi_network_scan_t* nmcli_get_ssids(void *data)
+@@ -157,25 +202,21 @@ static bool nmcli_connect_ssid(void *data,
+       const wifi_network_info_t *netinfo)
+ {
+    nmcli_t *nmcli = (nmcli_t*)data;
+-   char cmd[256];
+-   int ret = 0;
+    unsigned int i = 0;
+-   bool saved_password = false;
+    bool connected = false;
+ 
+    if (!nmcli || !netinfo)
+       return false;
+ 
+-   if (netinfo->saved_password)
+-      snprintf(cmd, sizeof(cmd), "nmcli connection up '%s'", netinfo->ssid);
+-   else
+-      /* This assumes the password and ssid don't contain single quotes */
+-      snprintf(cmd, sizeof(cmd),
+-            "nmcli dev wifi connect '%s' password '%s'",
+-            netinfo->ssid, netinfo->passphrase);
+-
+-   ret = system(cmd);
+-   connected = WIFEXITED(ret) && WEXITSTATUS(ret) == 0;
++   {
++      const char *with_password[5] = {"wifictl", "connect", NULL, NULL, NULL};
++      const char *known[4]         = {"wifictl", "connect", NULL, NULL};
++      with_password[2]             = netinfo->ssid;
++      with_password[3]             = netinfo->passphrase;
++      known[2]                     = netinfo->ssid;
++      connected = wifictl_run(netinfo->passphrase[0] && !netinfo->saved_password
++            ? with_password : known, NULL, 0);
++   }
+ 
+    for (i = 0; i < RBUF_LEN(nmcli->scan.net_list); i++)
+    {
+@@ -193,22 +234,23 @@ static bool nmcli_connect_ssid(void *data,
+ static bool nmcli_disconnect_ssid(void *data,
+       const wifi_network_info_t *netinfo)
+ {
+-   nmcli_t *nmcli = (nmcli_t*)data;
+-   char cmd[256];
+-   int ret = 0;
+-   unsigned int i = 0;
+-   bool disconnected = false;
+-
+-   snprintf(cmd, sizeof(cmd), "nmcli connection down '%s'", netinfo->ssid);
+-   ret = system(cmd);
++   nmcli_t *nmcli      = (nmcli_t*)data;
++   unsigned int i      = 0;
++   bool disconnected   = false;
++   const char *argv[4] = {"wifictl", "disconnect", NULL, NULL};
+ 
+-   disconnected = WIFEXITED(ret) && WEXITSTATUS(ret) == 0;
++   argv[2]             = netinfo->ssid;
++   disconnected        = wifictl_run(argv, NULL, 0);
+ 
+    for (i = 0; i < RBUF_LEN(nmcli->scan.net_list); i++)
+    {
+       wifi_network_info_t *entry = &nmcli->scan.net_list[i];
+       if (strcmp(entry->ssid, netinfo->ssid) == 0)
+-         entry->connected = !disconnected;
++      {
++         /* wifictl forgets the network, so its password is not known any more */
++         entry->connected      = !disconnected;
++         entry->saved_password = !disconnected;
++      }
+    }
+ 
+    return disconnected;
+diff --git a/playlist.c b/playlist.c
+index 37aec63..df2ec8d 100644
+--- a/playlist.c
++++ b/playlist.c
+@@ -32,6 +32,8 @@
+ #include <array/rbuf.h>
+ 
+ #include "playlist.h"
++#include "configuration.h"
++#include <file/config_file.h>
+ #include "verbosity.h"
+ #include "file_path_special.h"
+ #include "core_info.h"
+@@ -2420,6 +2422,61 @@ static bool JSONBoolHandler(void *context, bool value)
+    return true;
+ }
+ 
++bool playlist_scan_icon_pending   = false;
++char playlist_scan_icon[256]      = {0};
++
++/* config keys cannot contain some characters that file names can */
++static void playlist_icon_key(const char *name, char *s, size_t len)
++{
++   size_t i;
++   for (i = 0; name[i] && i < len - 1; i++)
++      s[i] = strchr(" \"#=", name[i]) ? '_' : name[i];
++   s[i] = '\0';
++}
++
++bool playlist_get_icon_override(const char *name, char *s, size_t len)
++{
++   char path[PATH_MAX_LENGTH];
++   char key[256];
++   config_file_t *conf  = NULL;
++   bool ret             = false;
++
++   if (!name || !s)
++      return false;
++   s[0] = '\0';
++   fill_pathname_join_special(path, config_get_ptr()->paths.directory_playlist,
++         FILE_PATH_ICON_OVERRIDES, sizeof(path));
++   if (!path_is_valid(path) || !(conf = config_file_new_from_path_to_string(path)))
++      return false;
++   playlist_icon_key(name, key, sizeof(key));
++   ret = config_get_array(conf, key, s, len) && s[0] != '\0';
++   config_file_free(conf);
++   return ret;
++}
++
++void playlist_set_icon_override(const char *name, const char *icon)
++{
++   char path[PATH_MAX_LENGTH];
++   char key[256];
++   config_file_t *conf  = NULL;
++
++   if (!name)
++      return;
++   fill_pathname_join_special(path, config_get_ptr()->paths.directory_playlist,
++         FILE_PATH_ICON_OVERRIDES, sizeof(path));
++   if (path_is_valid(path))
++      conf = config_file_new_from_path_to_string(path);
++   if (!conf && !(conf = config_file_new_alloc()))
++      return;
++   playlist_icon_key(name, key, sizeof(key));
++   if (string_is_empty(icon))
++      config_unset(conf, key);
++   else
++      config_set_string(conf, key, icon);
++   config_file_write(conf, path, false);
++   config_file_free(conf);
++}
++
+ static bool JSONObjectMemberHandler(void *context, const char *pValue, size_t len)
+ {
+    JSONContext *pCtx = (JSONContext *)context;
+diff --git a/playlist.h b/playlist.h
+index 81dae9d..8e65bfc 100644
+--- a/playlist.h
++++ b/playlist.h
+@@ -426,6 +426,19 @@ core_info_t *playlist_get_default_core_info(playlist_t* playlist);
+ 
+ void playlist_set_cached_external(playlist_t* pl);
+ 
++/* AGSP: icons picked by the user for single playlists, kept in "icon_overrides.cfg" next to the playlists.
++ * name is the playlist's file name. */
++#define FILE_PATH_ICON_OVERRIDES "icon_overrides.cfg"
++
++/* false (and an empty string) if this playlist has the normal icon */
++bool playlist_get_icon_override(const char *name, char *s, size_t len);
++/* an empty or NULL icon removes the override */
++void playlist_set_icon_override(const char *name, const char *icon);
++
++/* icon chosen in the manual scan menu, applied when the scan starts */
++extern bool playlist_scan_icon_pending;
++extern char playlist_scan_icon[256];
++
+ RETRO_END_DECLS
+ 
+ #endif
+diff --git a/tasks/task_manual_content_scan.c b/tasks/task_manual_content_scan.c
+index ad2e4d5..c143ac6 100644
+--- a/tasks/task_manual_content_scan.c
++++ b/tasks/task_manual_content_scan.c
+@@ -586,6 +586,15 @@ bool task_push_manual_content_scan(
+          &manual_scan->playlist_config,
+          manual_scan->task_config->playlist_file);
+ 
++   /* > Icon that was chosen for this playlist in the scan menu */
++   if (playlist_scan_icon_pending)
++   {
++      playlist_set_icon_override(
++            path_basename(manual_scan->task_config->playlist_file), playlist_scan_icon);
++      playlist_scan_icon[0]      = '\0';
++      playlist_scan_icon_pending = false;
++   }
++
+    /* Concurrent scanning of content to the same
+     * playlist is not allowed */
+    find_data.func     = task_manual_content_scan_finder;
+diff --git a/tasks/task_screenshot.c b/tasks/task_screenshot.c
+index 4c6457f..6c39482 100644
+--- a/tasks/task_screenshot.c
++++ b/tasks/task_screenshot.c
+@@ -54,6 +54,10 @@
+ #include "../paths.h"
+ #include "../msg_hash.h"
+ #include "../runloop.h"
++#include "../verbosity.h"
++#ifdef HAVE_MENU
++#include "../menu/menu_driver.h"
++#endif
+ 
+ #include "tasks_internal.h"
+ 
+@@ -456,6 +460,17 @@ static bool screenshot_dump(
+    return screenshot_dump_direct(state);
+ }
+ 
++bool screenshot_whole_screen = false;
++
++static bool screenshot_menu_is_open(void)
++{
++#ifdef HAVE_MENU
++   return (menu_state_get_ptr()->flags & MENU_ST_FLAG_ALIVE) ? true : false;
++#else
++   return false;
++#endif
++}
++
+ static bool take_screenshot_viewport(
+       const char *screenshot_dir,
+       const char *name_base,
+@@ -478,8 +493,24 @@ static bool take_screenshot_viewport(
+ 
+    video_driver_get_viewport_info(&vp);
+ 
++   /* a screenshot of the menu shows the whole screen */
++   screenshot_whole_screen        = false;
++   if (screenshot_menu_is_open() && vp.full_width && vp.full_height)
++   {
++      screenshot_whole_screen     = true;
++      vp.x                        = 0;
++      vp.y                        = 0;
++      vp.width                    = vp.full_width;
++      vp.height                   = vp.full_height;
++   }
++   RARCH_LOG("[Screenshot] viewport %ux%u at %d,%d (screen %ux%u)\n",
++         vp.width, vp.height, vp.x, vp.y, vp.full_width, vp.full_height);
++
+    if (!vp.width || !vp.height)
++   {
++      RARCH_WARN("[Screenshot] viewport is empty - nothing captured.\n");
+       return false;
++   }
+    if (!(buffer = (uint8_t*)malloc(vp.width * vp.height * 3)))
+       return false;
+ 
+@@ -553,12 +584,15 @@ static bool take_screenshot_choice(
+ {
+    if (supports_vp_read)
+    {
+-      /* Avoid taking screenshot of GUI overlays. */
+-      if (video_st->poke && video_st->poke->set_texture_enable)
+-         video_st->poke->set_texture_enable(video_st->data,
+-               false, false);
+-      if (!(runloop_flags & RUNLOOP_FLAG_IDLE))
+-         video_driver_cached_frame();
++      if (!screenshot_menu_is_open())
++      {
++         /* Avoid taking screenshot of GUI overlays. */
++         if (video_st->poke && video_st->poke->set_texture_enable)
++            video_st->poke->set_texture_enable(video_st->data,
++                  false, false);
++         if (!(runloop_flags & RUNLOOP_FLAG_IDLE))
++            video_driver_cached_frame();
++      }
+       return take_screenshot_viewport(screenshot_dir,
+             name_base, savestate, runloop_flags, fullpath, use_thread,
+             pixel_format_type);
+@@ -621,6 +655,10 @@ bool take_screenshot(
+          prefer_vp_read           = true;
+    }
+ 
++   RARCH_LOG("[Screenshot] request: dir=\"%s\" name=\"%s\" vp_read=%d prefer_vp=%d savestate=%d flags=0x%x\n",
++         screenshot_dir ? screenshot_dir : "", name_base ? name_base : "",
++         supports_vp_read, prefer_vp_read, savestate, runloop_flags);
++
+    /* No way to infer screenshot directory. */
+    if (     string_is_empty(screenshot_dir)
+          && string_is_empty(name_base))
