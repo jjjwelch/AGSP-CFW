@@ -1,7 +1,7 @@
 From fb91a89319809675aa7fcf022b649e748fae595e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 29 Dec 2026 22:43:35 -0500
-Subject: [PATCH 2/3] recovered text, message IDs and default settings (source)
+Subject: [PATCH 2/4] recovered text, message IDs and default settings (source)
 
 ---
  config.def.h | 26 +++++++++++++-------------

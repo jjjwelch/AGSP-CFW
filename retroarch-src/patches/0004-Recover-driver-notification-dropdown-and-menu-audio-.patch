@@ -1,0 +1,364 @@
+From 8cbd2861e32f70f844f7618289c8dc450eb7cce4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 23:24:49 -0500
+Subject: [PATCH 4/4] Recover driver, notification, dropdown and menu audio
+ changes
+
+---
+ audio/audio_defines.h   |  5 +++--
+ audio/audio_driver.c    | 25 ++++++++++++++++++++++++-
+ command.c               |  2 ++
+ driver.h                |  4 ++++
+ menu/cbs/menu_cbs_ok.c  |  4 ++++
+ menu/menu_cbs.h         |  5 +++++
+ menu/menu_displaylist.h |  3 +++
+ menu/menu_driver.h      |  2 ++
+ menu/menu_setting.c     |  2 ++
+ retroarch.c             |  2 +-
+ retroarch.h             |  7 ++++++-
+ tasks/task_autodetect.c | 20 ++++++++++++++++++++
+ verbosity.c             |  2 +-
+ 13 files changed, 77 insertions(+), 6 deletions(-)
+
+diff --git a/audio/audio_defines.h b/audio/audio_defines.h
+index 67ef8c7..b2ea8b8 100644
+--- a/audio/audio_defines.h
++++ b/audio/audio_defines.h
+@@ -23,7 +23,7 @@ RETRO_BEGIN_DECLS
+ 
+ #define AUDIO_MIXER_MAX_STREAMS        16
+ 
+-#define AUDIO_MIXER_MAX_SYSTEM_STREAMS (AUDIO_MIXER_MAX_STREAMS + 8)
++#define AUDIO_MIXER_MAX_SYSTEM_STREAMS (AUDIO_MIXER_MAX_STREAMS + 9)
+ 
+ /* Do not define more than (MAX_SYSTEM_STREAMS - MAX_STREAMS) */
+ enum audio_mixer_system_slot
+@@ -35,7 +35,8 @@ enum audio_mixer_system_slot
+    AUDIO_MIXER_SYSTEM_SLOT_BGM,
+    AUDIO_MIXER_SYSTEM_SLOT_ACHIEVEMENT_UNLOCK,
+    AUDIO_MIXER_SYSTEM_SLOT_UP,
+-   AUDIO_MIXER_SYSTEM_SLOT_DOWN
++   AUDIO_MIXER_SYSTEM_SLOT_DOWN,
++   AUDIO_MIXER_SYSTEM_SLOT_RUN  /* AGSP: played by the "Run" entry before a game starts */
+ };
+ 
+ enum audio_action
+diff --git a/audio/audio_driver.c b/audio/audio_driver.c
+index a4a28cf..8858d75 100644
+--- a/audio/audio_driver.c
++++ b/audio/audio_driver.c
+@@ -1397,6 +1397,7 @@ void audio_driver_load_system_sounds(void)
+    const char *path_cheevo_unlock        = NULL;
+    const char *path_up                   = NULL;
+    const char *path_down                 = NULL;
++   const char *path_run                  = NULL;
+    struct string_list *list              = NULL;
+    struct string_list *list_fallback     = NULL;
+    unsigned i                            = 0;
+@@ -1468,6 +1469,8 @@ void audio_driver_load_system_sounds(void)
+             path_up = path;
+          else if (string_is_equal_noncase(basename_noext, "down"))
+             path_down = path;
++         else if (string_is_equal_noncase(basename_noext, "run"))
++            path_run = path;
+       }
+    }
+ 
+@@ -1498,6 +1501,8 @@ void audio_driver_load_system_sounds(void)
+       if (path_down)
+          task_push_audio_mixer_load(path_down, NULL, NULL, true, AUDIO_MIXER_SLOT_SELECTION_MANUAL, AUDIO_MIXER_SYSTEM_SLOT_DOWN);
+    }
++   if (path_run)
++      task_push_audio_mixer_load(path_run, NULL, NULL, true, AUDIO_MIXER_SLOT_SELECTION_MANUAL, AUDIO_MIXER_SYSTEM_SLOT_RUN);
+ 
+ end:
+    if (list)
+@@ -1926,12 +1931,30 @@ void audio_driver_menu_sample(void)
+    struct retro_system_av_info *av_info   = &video_st->av_info;
+    const struct retro_system_timing *info =
+       (const struct retro_system_timing*)&av_info->timing;
+-   unsigned sample_count                  = floor(info->sample_rate / info->fps) * 2;
++   /* AGSP: feed as much audio as time has really passed. The menu does not always hold the display's frame rate on
++    * this hardware, and a fixed amount per frame then starves the audio buffer (crackling menu sounds). */
++   static retro_time_t last_time          = 0;
++   retro_time_t now                       = cpu_features_get_time_usec();
++   double in_rate                         = (info->sample_rate < 8000.0) ? 48000.0 : info->sample_rate;
++   unsigned sample_count;
+    audio_driver_state_t *audio_st         = &audio_driver_st;
+    bool check_flush                       = !(
+             !(audio_st->flags & AUDIO_FLAG_ACTIVE)
+          || !audio_st->output_samples_buf);
+ 
++   if (last_time == 0)
++      sample_count                        = floor(info->sample_rate / info->fps) * 2;
++   else
++   {
++      retro_time_t elapsed                = now - last_time;
++      if (elapsed < 0)
++         elapsed                          = 0;
++      if (elapsed > 100000) /* at most 100 ms, e.g. after a long load */
++         elapsed                          = 100000;
++      sample_count                        = (unsigned)(in_rate * (double)elapsed / 1000000.0) * 2;
++   }
++   last_time                              = now;
++
+    if ((audio_st->flags & AUDIO_FLAG_SUSPENDED))
+       check_flush                         = false;
+ 
+diff --git a/command.c b/command.c
+index 791d510..a47b65c 100644
+--- a/command.c
++++ b/command.c
+@@ -2081,6 +2081,8 @@ void command_event_save_current_config(enum override_type type)
+                {
+                   msg_cat = MESSAGE_QUEUE_CATEGORY_SUCCESS;
+                   _len    = command_event_save_config(path_get(RARCH_PATH_CONFIG), msg, sizeof(msg));
++                  /* AGSP: a successful save shows no banner */
++                  return;
+                }
+             }
+ 
+diff --git a/driver.h b/driver.h
+index 93efae9..d4f4686 100644
+--- a/driver.h
++++ b/driver.h
+@@ -41,7 +41,9 @@ enum
+    DRIVER_BLUETOOTH,
+    DRIVER_WIFI,
+    DRIVER_LED,
++#ifdef HAVE_MIDI
+    DRIVER_MIDI,
++#endif
+    DRIVER_MICROPHONE
+ };
+ 
+@@ -57,7 +59,9 @@ enum
+    DRIVER_BLUETOOTH_MASK    = 1 << DRIVER_BLUETOOTH,
+    DRIVER_WIFI_MASK         = 1 << DRIVER_WIFI,
+    DRIVER_LED_MASK          = 1 << DRIVER_LED,
++#ifdef HAVE_MIDI
+    DRIVER_MIDI_MASK         = 1 << DRIVER_MIDI,
++#endif
+    DRIVER_MICROPHONE_MASK   = 1 << DRIVER_MICROPHONE
+ };
+ 
+diff --git a/menu/cbs/menu_cbs_ok.c b/menu/cbs/menu_cbs_ok.c
+index 5283b05..05a1da8 100644
+--- a/menu/cbs/menu_cbs_ok.c
++++ b/menu/cbs/menu_cbs_ok.c
+@@ -267,9 +267,11 @@ static enum msg_hash_enums action_ok_dl_to_enum(unsigned lbl)
+          return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_RESOLUTION;
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_AUDIO_DEVICE:
+          return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_AUDIO_DEVICE;
++#ifdef HAVE_MIDI
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_MIDI_DEVICE:
+          return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_MIDI_DEVICE;
+ #ifdef HAVE_MICROPHONE
++#endif
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_MICROPHONE_DEVICE:
+          return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_MICROPHONE_DEVICE;
+ #endif
+@@ -958,6 +960,7 @@ int generic_action_ok_displaylist_push(
+          info.enum_idx      = MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_AUDIO_DEVICE;
+          dl_type            = DISPLAYLIST_GENERIC;
+          break;
++#ifdef HAVE_MIDI
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_MIDI_DEVICE:
+          info.type          = type;
+          info.directory_ptr = idx;
+@@ -968,6 +971,7 @@ int generic_action_ok_displaylist_push(
+          dl_type            = DISPLAYLIST_GENERIC;
+          break;
+ #ifdef HAVE_MICROPHONE
++#endif
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_MICROPHONE_DEVICE:
+          info.type          = type;
+          info.directory_ptr = idx;
+diff --git a/menu/menu_cbs.h b/menu/menu_cbs.h
+index 67c8f41..2543bdb 100644
+--- a/menu/menu_cbs.h
++++ b/menu/menu_cbs.h
+@@ -40,7 +40,9 @@ enum
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_SPECIAL,
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_RESOLUTION,
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_AUDIO_DEVICE,
++#ifdef HAVE_MIDI
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_MIDI_DEVICE,
++#endif
+ #ifdef HAVE_MICROPHONE
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_MICROPHONE_DEVICE,
+ #endif
+@@ -49,6 +51,7 @@ enum
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_VIDEO_SHADER_NUM_PASSES,
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_DEFAULT_CORE,
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_LABEL_DISPLAY_MODE,
++   ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_ICON,
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE,
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE,
+    ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_SORT_MODE,
+@@ -216,6 +219,8 @@ enum
+    ACTION_OK_DL_WIFI_SETTINGS_LIST,
+    ACTION_OK_DL_WIFI_NETWORKS_LIST,
+    ACTION_OK_DL_NETWORK_SETTINGS_LIST,
++   ACTION_OK_DL_NETCFG_SETTINGS_LIST,
++   ACTION_OK_DL_DATETIME_SETTINGS_LIST,
+    ACTION_OK_DL_SUBSYSTEM_SETTINGS_LIST,
+    ACTION_OK_DL_NETWORK_HOSTING_SETTINGS_LIST,
+    ACTION_OK_DL_NETPLAY_KICK_LIST,
+diff --git a/menu/menu_displaylist.h b/menu/menu_displaylist.h
+index 90192b2..feb8a46 100644
+--- a/menu/menu_displaylist.h
++++ b/menu/menu_displaylist.h
+@@ -70,6 +70,7 @@ enum menu_displaylist_ctl_state
+    DISPLAYLIST_DROPDOWN_LIST_VIDEO_SHADER_NUM_PASSES,
+    DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_DEFAULT_CORE,
+    DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LABEL_DISPLAY_MODE,
++   DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_ICON,
+    DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE,
+    DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE,
+    DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_SORT_MODE,
+@@ -235,6 +236,8 @@ enum menu_displaylist_ctl_state
+    DISPLAYLIST_BLUETOOTH_SETTINGS_LIST,
+    DISPLAYLIST_WIFI_SETTINGS_LIST,
+    DISPLAYLIST_NETWORK_SETTINGS_LIST,
++   DISPLAYLIST_NETCFG_SETTINGS_LIST,
++   DISPLAYLIST_DATETIME_SETTINGS_LIST,
+    DISPLAYLIST_NETWORK_HOSTING_SETTINGS_LIST,
+    DISPLAYLIST_NETPLAY_KICK_LIST,
+    DISPLAYLIST_NETPLAY_BAN_LIST,
+diff --git a/menu/menu_driver.h b/menu/menu_driver.h
+index 21d958b..d5d49a7 100644
+--- a/menu/menu_driver.h
++++ b/menu/menu_driver.h
+@@ -104,6 +104,7 @@ enum menu_settings_type
+    MENU_SETTING_DROPDOWN_ITEM_VIDEO_SHADER_NUM_PASS,
+    MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_DEFAULT_CORE,
+    MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_LABEL_DISPLAY_MODE,
++   MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_ICON,
+    MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_RIGHT_THUMBNAIL_MODE,
+    MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_LEFT_THUMBNAIL_MODE,
+    MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_SORT_MODE,
+@@ -176,6 +177,7 @@ enum menu_settings_type
+    MENU_INFO_ACHIEVEMENTS_SERVER_UNREACHABLE,
+    MENU_SETTING_PLAYLIST_MANAGER_DEFAULT_CORE,
+    MENU_SETTING_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE,
++   MENU_SETTING_PLAYLIST_MANAGER_ICON,
+    MENU_SETTING_PLAYLIST_MANAGER_RIGHT_THUMBNAIL_MODE,
+    MENU_SETTING_PLAYLIST_MANAGER_LEFT_THUMBNAIL_MODE,
+    MENU_SETTING_PLAYLIST_MANAGER_SORT_MODE,
+diff --git a/menu/menu_setting.c b/menu/menu_setting.c
+index 2bd971e..3d1e988 100644
+--- a/menu/menu_setting.c
++++ b/menu/menu_setting.c
+@@ -2937,6 +2937,7 @@ static int setting_string_action_start_audio_device(rarch_setting_t *setting)
+    return 0;
+ }
+ 
++#ifdef HAVE_MIDI
+ static int setting_string_action_ok_midi_device(
+       rarch_setting_t *setting, size_t idx, bool wraparound)
+ {
+@@ -2952,6 +2953,7 @@ static int setting_string_action_ok_midi_device(
+          ACTION_OK_DL_DROPDOWN_BOX_LIST_MIDI_DEVICE);
+    return 0;
+ }
++#endif
+ 
+ static int setting_string_action_start_midi_device(rarch_setting_t *setting)
+ {
+diff --git a/retroarch.c b/retroarch.c
+index 8d471dd..e67463a 100644
+--- a/retroarch.c
++++ b/retroarch.c
+@@ -7620,7 +7620,7 @@ static bool retroarch_parse_input_and_config(
+                   const char *directory_playlist = settings->paths.directory_playlist;
+                   const char *path_content_db    = settings->paths.path_content_database;
+                   int reinit_flags               = DRIVERS_CMD_ALL &
+-                        ~(DRIVER_VIDEO_MASK | DRIVER_AUDIO_MASK | DRIVER_MICROPHONE_MASK | DRIVER_INPUT_MASK | DRIVER_MIDI_MASK);
++                        ~(DRIVER_VIDEO_MASK | DRIVER_AUDIO_MASK | DRIVER_MICROPHONE_MASK | DRIVER_INPUT_MASK | DRIVER_MIDI_MASK_);
+ 
+                   drivers_init(settings, reinit_flags, (enum driver_lifetime_flags)0, false);
+                   retroarch_init_task_queue();
+diff --git a/retroarch.h b/retroarch.h
+index 869481c..c33e376 100644
+--- a/retroarch.h
++++ b/retroarch.h
+@@ -71,6 +71,11 @@
+                                             * 3 - Late
+                                             */
+ 
++#ifdef HAVE_MIDI
++#define DRIVER_MIDI_MASK_ DRIVER_MIDI_MASK
++#else
++#define DRIVER_MIDI_MASK_ 0
++#endif
+ #define DRIVERS_CMD_ALL \
+       ( DRIVER_AUDIO_MASK \
+       | DRIVER_MICROPHONE_MASK \
+@@ -83,7 +88,7 @@
+       | DRIVER_BLUETOOTH_MASK \
+       | DRIVER_WIFI_MASK \
+       | DRIVER_LED_MASK \
+-      | DRIVER_MIDI_MASK )
++      | DRIVER_MIDI_MASK_ )
+ 
+ 
+ RETRO_BEGIN_DECLS
+diff --git a/tasks/task_autodetect.c b/tasks/task_autodetect.c
+index 6bbe6ec..b51ff14 100644
+--- a/tasks/task_autodetect.c
++++ b/tasks/task_autodetect.c
+@@ -830,6 +830,13 @@ static bool autoconfigure_connect_finder(retro_task_t *task, void *user_data)
+    return (*port == autoconfig_handle->port);
+ }
+ 
++/* AGSP: the console's own pad and its Home button are always there; connecting or losing them is not news */
++#define AGSP_PAD_NAME     "Atari GameStation Joystick"
++#define AGSP_PAD_USB_NAME "ShanWan Twin USB Joystick"
++#define AGSP_HOME_NAME    "gpio-keys"
++#define AGSP_PAD_VID      0x20BC
++#define AGSP_PAD_PID      0x5500
++
+ bool input_autoconfigure_connect(
+       const char *name,
+       const char *display_name,
+@@ -885,6 +892,12 @@ bool input_autoconfigure_connect(
+       autoconfig_handle->flags |= AUTOCONF_FLAG_SUPPRESS_NOTIFICATIONS;
+    if (!notification_show_autoconfig_fails)
+       autoconfig_handle->flags |= AUTOCONF_FLAG_SUPPRESS_FAILURE_NOTIF;
++   if (   (!string_is_empty(name)
++           && (   string_is_equal(name, AGSP_PAD_USB_NAME)
++               || string_is_equal(name, AGSP_HOME_NAME)))
++       || (vid == AGSP_PAD_VID && pid == AGSP_PAD_PID))
++      autoconfig_handle->flags |= AUTOCONF_FLAG_SUPPRESS_NOTIFICATIONS
++                                | AUTOCONF_FLAG_SUPPRESS_FAILURE_NOTIF;
+    autoconfig_handle->dir_autoconfig               = NULL;
+    autoconfig_handle->dir_driver_autoconfig        = NULL;
+    autoconfig_handle->autoconfig_file              = NULL;
+@@ -1111,6 +1124,13 @@ bool input_autoconfigure_disconnect(unsigned port, const char *name)
+    autoconfig_handle->port      = port;
+    if (!notification_show_autoconfig)
+       autoconfig_handle->flags |= AUTOCONF_FLAG_SUPPRESS_NOTIFICATIONS;
++   if (!string_is_empty(name)
++         && (   string_is_equal(name, AGSP_PAD_USB_NAME)
++             || string_is_equal(name, AGSP_HOME_NAME)))
++      autoconfig_handle->flags |= AUTOCONF_FLAG_SUPPRESS_NOTIFICATIONS;
++   else if (input_st && string_is_equal(
++            input_st->input_device_info[port].display_name, AGSP_PAD_NAME))
++      autoconfig_handle->flags |= AUTOCONF_FLAG_SUPPRESS_NOTIFICATIONS;
+ 
+    /* Use display_name as name instead since autoconfig display_name
+     * is destroyed already, and real name does not matter at this point */
+diff --git a/verbosity.c b/verbosity.c
+index faf37d9..b6426c1 100644
+--- a/verbosity.c
++++ b/verbosity.c
+@@ -197,7 +197,7 @@ void retro_main_log_file_init(const char *path, bool append)
+ 
+    /* TODO: this is only useful for a few platforms, find which and add ifdef */
+    g_verbosity->buf         = calloc(1, 0x4000);
+-   setvbuf(g_verbosity->fp, (char*)g_verbosity->buf, _IOFBF, 0x4000);
++   setvbuf(g_verbosity->fp, (char*)g_verbosity->buf, _IOLBF, 0x4000);
+ }
+ 
+ void retro_main_log_file_deinit(void)
