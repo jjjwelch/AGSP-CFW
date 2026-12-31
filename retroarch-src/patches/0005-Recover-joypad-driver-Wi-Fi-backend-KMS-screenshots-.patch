@@ -1,7 +1,7 @@
 From d374c38fd1db3d9964814566ef0917022f8359e2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 29 Dec 2026 23:44:17 -0500
-Subject: [PATCH 5/7] Recover joypad driver, Wi-Fi backend, KMS screenshots,
+Subject: [PATCH 5/8] Recover joypad driver, Wi-Fi backend, KMS screenshots,
  playlist icon store
 
 ---
