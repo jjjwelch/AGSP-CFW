@@ -1,7 +1,7 @@
 From 549ebca07b94b7a83dd6b76b90fa3685b7fc818b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 19:15:11 -0500
-Subject: [PATCH 7/9] Console menus: list contents, network and date pages,
+Subject: [PATCH 07/10] Console menus: list contents, network and date pages,
  playlist icon picker, rumble test
 
 ---

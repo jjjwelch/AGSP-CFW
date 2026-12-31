@@ -1,0 +1,744 @@
+From f80285565756ac5c423c5157c96ee4b34f5b0149 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 20:18:09 -0500
+Subject: [PATCH 10/10] On-screen keyboard and editor panels, theme colours,
+ menu input per controller, hotkey list
+
+---
+ gfx/gfx_display.c    |  41 +++++
+ gfx/gfx_display.h    |  10 ++
+ input/input_driver.c | 176 +++++++++++++++-------
+ menu/drivers/xmb.c   | 345 ++++++++++++++++++++++++++++++++++++-------
+ 4 files changed, 470 insertions(+), 102 deletions(-)
+
+diff --git a/gfx/gfx_display.c b/gfx/gfx_display.c
+index 85a207c..1e69c68 100644
+--- a/gfx/gfx_display.c
++++ b/gfx/gfx_display.c
+@@ -500,6 +500,47 @@ void gfx_display_draw_bg(
+             userdata);
+ }
+ 
++/* AGSP: a triangle strip in one draw call; vertices and texture coordinates
++ * are relative to the whole screen (0.0 - 1.0, y goes up) */
++void gfx_display_draw_strip(
++      gfx_display_t *p_disp,
++      void *data,
++      unsigned video_width,
++      unsigned video_height,
++      unsigned vertices,
++      const float *vertex,
++      const float *tex_coord,
++      const float *color)
++{
++   gfx_display_ctx_draw_t draw;
++   struct video_coords coords;
++   gfx_display_ctx_driver_t
++      *dispctx          = p_disp->dispctx;
++
++   if (!dispctx || !dispctx->draw)
++      return;
++
++   coords.vertices      = vertices;
++   coords.vertex        = vertex;
++   coords.tex_coord     = tex_coord;
++   coords.lut_tex_coord = tex_coord;
++   coords.color         = color;
++
++   memset(&draw, 0, sizeof(draw));
++   draw.width           = video_width;
++   draw.height          = video_height;
++   draw.coords          = &coords;
++   draw.texture         = gfx_white_texture;
++   draw.prim_type       = GFX_DISPLAY_PRIM_TRIANGLESTRIP;
++   draw.scale_factor    = 1.0f;
++
++   if (dispctx->blend_begin)
++      dispctx->blend_begin(data);
++   dispctx->draw(&draw, data, video_width, video_height);
++   if (dispctx->blend_end)
++      dispctx->blend_end(data);
++}
++
+ void gfx_display_draw_quad(
+       gfx_display_t *p_disp,
+       void *data,
+diff --git a/gfx/gfx_display.h b/gfx/gfx_display.h
+index 79aac74..c08f929 100644
+--- a/gfx/gfx_display.h
++++ b/gfx/gfx_display.h
+@@ -254,6 +254,16 @@ void gfx_display_draw_bg(
+       void *userdata,
+       bool add_opacity, float opacity_override);
+ 
++void gfx_display_draw_strip(
++      gfx_display_t *p_disp,
++      void *data,
++      unsigned video_width,
++      unsigned video_height,
++      unsigned vertices,
++      const float *vertex,
++      const float *tex_coord,
++      const float *color);
++
+ void gfx_display_draw_quad(
+       gfx_display_t *p_disp,
+       void *data,
+diff --git a/input/input_driver.c b/input/input_driver.c
+index e2df51c..8e8bce0 100644
+--- a/input/input_driver.c
++++ b/input/input_driver.c
+@@ -6758,6 +6758,102 @@ void input_remapping_set_defaults(bool clear_cache)
+    input_remapping_restore_global_config(clear_cache, true);
+ }
+ 
++#ifdef HAVE_MENU
++/* AGSP: the same buttons confirm and go back in the menu on all controllers,
++ * whatever their autoconfig says. */
++enum input_menu_ok_buttons
++{
++   MENU_OK_AS_MAPPED = 0,
++   MENU_OK_SWAPPED,           /* A and B change places */
++   MENU_OK_SONY               /* read from the controller, shoulders share the mapping */
++};
++
++/* Button numbers of the Sony controllers */
++#define SONY_MENU_BTN_B 7
++#define SONY_MENU_BTN_A 5
++
++static enum input_menu_ok_buttons input_menu_ok_buttons(
++      const input_device_driver_t *joypad, unsigned joy_idx)
++{
++   static const char *const swapped[] = {
++      "Nintendo Switch Pro Controller (Bluetooth)",
++      "8Bitdo SN30 Pro",
++      "8BitDo SN30 Pro (D-input)",
++      "Xbox 360 Controller (xpad)"
++   };
++   unsigned i;
++   const char *config = input_driver_st.input_device_info[joy_idx].display_name;
++   const char *name   = (joypad && joypad->name) ? joypad->name(joy_idx) : NULL;
++
++   for (i = 0; i < ARRAY_SIZE(swapped); i++)
++      if (     string_is_equal(config, swapped[i])
++            || string_is_equal(name,   swapped[i]))
++         return MENU_OK_SWAPPED;
++
++   if (!name)
++      return MENU_OK_AS_MAPPED;
++   if (strstr(name, "Switch Pro Controller") || strstr(name, "SN30 Pro"))
++      return MENU_OK_SWAPPED;
++   if (joypad->button && (strstr(name, "DualSense") || strstr(name, "Wireless Controller")))
++      return MENU_OK_SONY;
++   return MENU_OK_AS_MAPPED;
++}
++
++static void input_merge_menu_bits(const input_device_driver_t *joypad,
++      unsigned joy_idx, enum input_menu_ok_buttons ok_buttons,
++      input_bits_t *port_bits, input_bits_t *current_bits)
++{
++   unsigned i;
++   bool a = BIT256_GET_PTR(port_bits, RETRO_DEVICE_ID_JOYPAD_A);
++   bool b = BIT256_GET_PTR(port_bits, RETRO_DEVICE_ID_JOYPAD_B);
++
++   if (ok_buttons == MENU_OK_SWAPPED)
++   {
++      bool tmp = a;
++      a        = b;
++      b        = tmp;
++   }
++   else
++   {
++      a        = joypad->button(joy_idx, SONY_MENU_BTN_A) ? true : false;
++      b        = joypad->button(joy_idx, SONY_MENU_BTN_B) ? true : false;
++   }
++
++   BIT256_CLEAR_PTR(port_bits, RETRO_DEVICE_ID_JOYPAD_A);
++   BIT256_CLEAR_PTR(port_bits, RETRO_DEVICE_ID_JOYPAD_B);
++   if (a)
++      BIT256_SET_PTR(port_bits, RETRO_DEVICE_ID_JOYPAD_A);
++   if (b)
++      BIT256_SET_PTR(port_bits, RETRO_DEVICE_ID_JOYPAD_B);
++
++   for (i = 0; i < ARRAY_SIZE(port_bits->data); i++)
++      current_bits->data[i] |= port_bits->data[i];
++}
++#endif
++
++/* Hotkeys that this firmware offers, see agsp_hotkeys in menu_agsp.c */
++static bool input_hotkey_allowed(unsigned id)
++{
++   switch (id)
++   {
++      case RARCH_ENABLE_HOTKEY:
++      case RARCH_MENU_TOGGLE:
++      case RARCH_FAST_FORWARD_HOLD_KEY:
++      case RARCH_REWIND:
++      case RARCH_PAUSE_TOGGLE:
++      case RARCH_LOAD_STATE_KEY:
++      case RARCH_SAVE_STATE_KEY:
++      case RARCH_SCREENSHOT:
++      case RARCH_TURBO_FIRE_TOGGLE:
++      case RARCH_UI_COMPANION_TOGGLE:
++      case RARCH_FPS_TOGGLE:
++      case RARCH_OVERLAY_NEXT:
++      case RARCH_OSK:
++         return true;
++   }
++   return false;
++}
++
+ void input_driver_collect_system_input(input_driver_state_t *input_st,
+       settings_t *settings, input_bits_t *current_bits)
+ {
+@@ -6775,11 +6871,14 @@ void input_driver_collect_system_input(input_driver_state_t *input_st,
+    uint8_t max_users                   = settings->uints.input_max_users;
+    uint8_t port                        = 0;
+    uint8_t hotkey_port                 = 0;
++   input_bits_t *port_bits             = current_bits;
+ #ifdef HAVE_MENU
+    bool all_users_control_menu         = settings->bools.input_all_users_control_menu;
+    bool display_kb                     = menu_input_dialog_get_display_kb();
+    bool menu_is_alive                  = (menu_state_get_ptr()->flags &
+          MENU_ST_FLAG_ALIVE) ? true : false;
++   input_bits_t menu_bits;
++   enum input_menu_ok_buttons ok_buttons = MENU_OK_AS_MAPPED;
+    bool menu_input_active              = menu_is_alive &&
+          !(settings->bools.menu_unified_controls && !display_kb);
+ #endif
+@@ -6822,56 +6921,14 @@ void input_driver_collect_system_input(input_driver_state_t *input_st,
+ 
+                if (ret)
+                {
+-                  bool playlist = false;
+-
+-                  /* Replace right analog stick navigation in playlists to thumbnail cycling. */
+-                  if (s == RETRO_DEVICE_INDEX_ANALOG_RIGHT)
+-                  {
+-                     menu_entry_t entry;
+-                     MENU_ENTRY_INITIALIZE(entry);
+-                     menu_entry_get(&entry, 0, 0, NULL, true);
+-
+-                     switch (entry.type)
+-                     {
+-                        case FILE_TYPE_RPL_ENTRY:
+-                        case FILE_TYPE_PLAYLIST_ENTRY:
+-                        case FILE_TYPE_PLAIN:
+-                        case FILE_TYPE_RDB:
+-                           playlist = true;
+-                           break;
+-                        default:
+-                           break;
+-                     }
+-                  }
+-
+-                  if (a == RETRO_DEVICE_ID_ANALOG_Y && (float)ret / 0x7fff < -joypad_info.axis_threshold)
+-                  {
+-                     if (playlist)
+-                        BIT256_SET_PTR(current_bits, RARCH_ANALOG_RIGHT_Y_MINUS);
+-                     else
+-                        BIT256_SET_PTR(current_bits, RETRO_DEVICE_ID_JOYPAD_UP);
+-                  }
+-                  else if (a == RETRO_DEVICE_ID_ANALOG_Y && (float)ret / 0x7fff > joypad_info.axis_threshold)
+-                  {
+-                     if (playlist)
+-                        BIT256_SET_PTR(current_bits, RARCH_ANALOG_RIGHT_Y_PLUS);
+-                     else
+-                        BIT256_SET_PTR(current_bits, RETRO_DEVICE_ID_JOYPAD_DOWN);
+-                  }
+-                  if (a == RETRO_DEVICE_ID_ANALOG_X && (float)ret / 0x7fff < -joypad_info.axis_threshold)
+-                  {
+-                     if (playlist)
+-                        BIT256_SET_PTR(current_bits, RARCH_ANALOG_RIGHT_X_MINUS);
+-                     else
+-                        BIT256_SET_PTR(current_bits, RETRO_DEVICE_ID_JOYPAD_LEFT);
+-                  }
+-                  else if (a == RETRO_DEVICE_ID_ANALOG_X && (float)ret / 0x7fff > joypad_info.axis_threshold)
+-                  {
+-                     if (playlist)
+-                        BIT256_SET_PTR(current_bits, RARCH_ANALOG_RIGHT_X_PLUS);
+-                     else
+-                        BIT256_SET_PTR(current_bits, RETRO_DEVICE_ID_JOYPAD_RIGHT);
+-                  }
++                  /* AGSP: both sticks move through the menu */
++                  float pos = (float)ret / 0x7fff;
++                  if (pos < -joypad_info.axis_threshold)
++                     BIT256_SET_PTR(current_bits, (a == RETRO_DEVICE_ID_ANALOG_Y)
++                           ? RETRO_DEVICE_ID_JOYPAD_UP   : RETRO_DEVICE_ID_JOYPAD_LEFT);
++                  else if (pos > joypad_info.axis_threshold)
++                     BIT256_SET_PTR(current_bits, (a == RETRO_DEVICE_ID_ANALOG_Y)
++                           ? RETRO_DEVICE_ID_JOYPAD_DOWN : RETRO_DEVICE_ID_JOYPAD_RIGHT);
+                }
+             }
+          }
+@@ -6888,6 +6945,16 @@ void input_driver_collect_system_input(input_driver_state_t *input_st,
+             hotkey_port = 0;
+       }
+ 
++      port_bits = current_bits;
++#ifdef HAVE_MENU
++      if (menu_is_alive
++            && (ok_buttons = input_menu_ok_buttons(joypad, joypad_info.joy_idx)) != MENU_OK_AS_MAPPED)
++      {
++         memset(&menu_bits, 0, sizeof(menu_bits));
++         port_bits = &menu_bits;
++      }
++#endif
++
+       input_keys_pressed(
+             port,
+             hotkey_port,
+@@ -6897,7 +6964,7 @@ void input_driver_collect_system_input(input_driver_state_t *input_st,
+             false,
+ #endif
+             block_delay,
+-            current_bits,
++            port_bits,
+             (const retro_keybind_set *)input_config_binds,
+             binds_norm,
+             binds_auto,
+@@ -6907,6 +6974,9 @@ void input_driver_collect_system_input(input_driver_state_t *input_st,
+             settings->bools.input_hotkey_device_merge);
+ 
+ #ifdef HAVE_MENU
++      if (port_bits != current_bits)
++         input_merge_menu_bits(joypad, joypad_info.joy_idx, ok_buttons, port_bits, current_bits);
++
+       if (menu_is_alive)
+       {
+          if (!all_users_control_menu)
+@@ -6915,6 +6985,10 @@ void input_driver_collect_system_input(input_driver_state_t *input_st,
+ #endif /* HAVE_MENU */
+    }
+ 
++   for (hotkey_port = RARCH_FIRST_META_KEY; hotkey_port < RARCH_BIND_LIST_END; hotkey_port++)
++      if (!input_hotkey_allowed(hotkey_port))
++         BIT256_CLEAR_PTR(current_bits, hotkey_port);
++
+ #ifdef HAVE_MENU
+    if (menu_input_active)
+    {
+diff --git a/menu/drivers/xmb.c b/menu/drivers/xmb.c
+index 3bd280c..44a44b3 100644
+--- a/menu/drivers/xmb.c
++++ b/menu/drivers/xmb.c
+@@ -698,6 +698,13 @@ static xmb_node_t *xmb_copy_node(const xmb_node_t *old_node)
+ 
+ static float *xmb_gradient_ident(unsigned xmb_color_theme)
+ {
++   static float gradient_true_green[16]      = {
++      0/255.0, 150/255.0, 0/255.0, 1.0,
++      0/255.0, 200/255.0, 0/255.0, 1.0,
++      0/255.0, 130/255.0, 0/255.0, 1.0,
++      0/255.0, 100/255.0, 0/255.0, 1.0,
++   };
++   static float gradient_plain[16];
+    static float gradient_golden[16]          = {
+       174/255.0, 123/255.0,  44/255.0, 1.0,
+       205/255.0, 174/255.0,  84/255.0, 1.0,
+@@ -825,6 +832,24 @@ static float *xmb_gradient_ident(unsigned xmb_color_theme)
+        32/255.0,  32/255.0,  32/255.0, 1.0,
+    };
+ 
++
++   /* AGSP: the added themes are plain colours that get darker towards the bottom */
++   if (     xmb_color_theme >= XMB_THEME_LAST
++         && xmb_color_theme <  XMB_THEME_LAST + AGSP_NUM_XMB_COLORS)
++   {
++      unsigned v;
++      const struct agsp_color *c = &agsp_xmb_colors[xmb_color_theme - XMB_THEME_LAST];
++      for (v = 0; v < 4; v++)
++      {
++         float shade               = ((v < 2) ? 0.75f : 0.4f) / 255.0f;
++         gradient_plain[v * 4]     = c->r * shade;
++         gradient_plain[v * 4 + 1] = c->g * shade;
++         gradient_plain[v * 4 + 2] = c->b * shade;
++         gradient_plain[v * 4 + 3] = 1.0f;
++      }
++      return &gradient_plain[0];
++   }
++
+    switch (xmb_color_theme)
+    {
+       case XMB_THEME_DARK_PURPLE:
+@@ -869,6 +894,8 @@ static float *xmb_gradient_ident(unsigned xmb_color_theme)
+          return &gradient_gray_dark[0];
+       case XMB_THEME_GRAY_LIGHT:
+          return &gradient_gray_light[0];
++      case XMB_THEME_TRUE_GREEN:
++         return &gradient_true_green[0];
+       default:
+          return &gradient_dark[0];
+    }
+@@ -1072,6 +1099,230 @@ static void xmb_messagebox(void *data, const char *message)
+       xmb->box_message = strdup(message);
+ }
+ 
++static void agsp_set_color(float *color, float r, float g, float b, float a)
++{
++   int i;
++   for (i = 0; i < 16; i += 4)
++   {
++      color[i]     = r;
++      color[i + 1] = g;
++      color[i + 2] = b;
++      color[i + 3] = a;
++   }
++}
++
++/* AGSP: panels in the colour of the theme for the editors and the keyboard */
++
++/* Rectangle with round corners, all of it in one colour */
++#define AGSP_CORNER_STEPS 10
++static void xmb_draw_rounded_rect(float x, float y, float w, float h, float radius,
++      gfx_display_t *p_disp, void *userdata,
++      unsigned video_width, unsigned video_height, const float *rgba)
++{
++   int i;
++   float vertex[(AGSP_CORNER_STEPS + 1) * 8];
++   float tex[(AGSP_CORNER_STEPS + 1) * 8];
++   float color[(AGSP_CORNER_STEPS + 1) * 16];
++   float *v = vertex;
++
++   if (!video_width || !video_height)
++      return;
++
++   radius = MIN(radius, MIN(w, h) * 0.5f);
++
++   /* A strip of left/right pairs: down the upper corners, then the lower ones */
++   for (i = 0; i <= 2 * AGSP_CORNER_STEPS + 1; i++)
++   {
++      bool lower  = i > AGSP_CORNER_STEPS;
++      int step    = lower ? 2 * AGSP_CORNER_STEPS + 1 - i : i;
++      float angle = step * 1.5707963f / AGSP_CORNER_STEPS;
++      float dx    = radius - radius * sinf(angle);
++      float dy    = radius - radius * cosf(angle);
++      float py    = lower ? y + h - dy : y + dy;
++
++      *v++        = (x + dx)     / video_width;
++      *v++        = (video_height - py) / video_height;
++      *v++        = (x + w - dx) / video_width;
++      *v++        = (video_height - py) / video_height;
++   }
++
++   for (i = 0; i < (int)ARRAY_SIZE(tex); i++)
++      tex[i]      = 0.5f;
++   for (i = 0; i < (int)ARRAY_SIZE(color); i++)
++      color[i]    = rgba[i & 3];
++
++   gfx_display_draw_strip(p_disp, userdata, video_width, video_height,
++         (AGSP_CORNER_STEPS + 1) * 4, vertex, tex, color);
++}
++
++/* A strong, not too bright version of the theme's colour */
++static void xmb_get_accent_color(float *rgb)
++{
++   int i;
++   float lum;
++   float low         = 1.0f;
++   float high        = 0.0f;
++   const float *grad = xmb_gradient_ident(config_get_ptr()->uints.menu_xmb_color_theme);
++
++   for (i = 0; i < 3; i++)
++   {
++      rgb[i] = (grad[i] + grad[i + 4] + grad[i + 8] + grad[i + 12]) * 0.25f;
++      low    = MIN(low,  rgb[i]);
++      high   = MAX(high, rgb[i]);
++   }
++
++   for (i = 0; i < 3; i++)
++   {
++      if (high - low > 0.05f)
++         rgb[i] = (rgb[i] - low * 0.75f) / (high - low * 0.75f) * 0.8f;
++      else if (rgb[i] < 0.25f)
++         rgb[i] = 0.3f;
++   }
++
++   lum = rgb[0] * 0.3f + rgb[1] * 0.59f + rgb[2] * 0.11f;
++   if (lum > 0.5f)
++      for (i = 0; i < 3; i++)
++         rgb[i] *= 0.5f / lum;
++}
++
++/* rgb * mul + add, for one or for all four corners */
++static void xmb_mix_color(float *color, const float *rgb, float mul, float add, float alpha)
++{
++   agsp_set_color(color,
++         MIN(rgb[0] * mul + add, 1.0f),
++         MIN(rgb[1] * mul + add, 1.0f),
++         MIN(rgb[2] * mul + add, 1.0f), alpha);
++}
++
++/* All sizes come from the width of a letter key */
++static void xmb_draw_agsp_keyboard(xmb_handle_t *xmb,
++      gfx_display_t *p_disp, void *userdata,
++      unsigned video_width, unsigned video_height, math_matrix_4x4 *mymat)
++{
++   int row, key, len, cursor, start, avail;
++   float x, y, w, h, field_x, field_y, field_w, cursor_x, key_h;
++   float accent[3], pale[3], color[16];
++   char text[256];
++   char hint[200];
++   font_data_t *font  = xmb->font;
++   const char *buffer = menu_input_dialog_get_buffer();
++   float unit         = video_width * 0.74f / 12.5f;
++   float pad          = unit * 0.35f;
++   float row_h        = unit * 0.66f;
++   float space        = pad  * 0.6f;
++   uintptr_t slice    = xmb->textures.list[XMB_TEXTURE_DIALOG_SLICE];
++
++   if (!font)
++      return;
++   if (!buffer)
++      buffer          = "";
++
++   xmb_get_accent_color(accent);
++   for (row = 0; row < 3; row++)
++      pale[row]       = accent[row] * 0.35f + 0.65f;
++
++   /* Panel */
++   w = video_width * 0.74f;
++   h = row_h * 0.7f + space + row_h * 6 + pad * 2;
++   x = (video_width - w) * 0.5f;
++   y = video_height * 0.32f;
++   if (p_disp->dispctx && p_disp->dispctx->blend_begin)
++      p_disp->dispctx->blend_begin(userdata);
++   xmb_mix_color(color, accent, 0.3f, 0.0f, 0.92f);
++   gfx_display_draw_texture_slice(p_disp, userdata, video_width, video_height,
++         (int)x, (int)y, 256, 256, (unsigned)w, (unsigned)h,
++         video_width, video_height, color,
++         xmb->margins_slice, xmb->last_scale_factor, slice, mymat);
++
++   /* Text field */
++   field_x = x + pad;
++   field_y = y + pad;
++   field_w = w - pad * 2;
++   xmb_mix_color(color, pale, 0.5f, 0.5f, 0.97f);
++   gfx_display_draw_texture_slice(p_disp, userdata, video_width, video_height,
++         (int)field_x, (int)field_y, 256, 256, (unsigned)field_w, (unsigned)row_h,
++         video_width, video_height, color,
++         (unsigned)(xmb->margins_slice * 0.5f), xmb->last_scale_factor, slice, mymat);
++
++   /* The part of the text that fits, with the cursor always in it */
++   len      = (int)strlen(buffer);
++   cursor   = MIN((int)input_state_get_ptr()->keyboard_line.ptr, len);
++   avail    = (int)(field_w - pad * 2);
++   cursor_x = 0.0f;
++   for (start = 0; start < cursor; start++)
++   {
++      int n = MIN(cursor - start, (int)sizeof(text) - 1);
++      memcpy(text, buffer + start, n);
++      text[n]  = '\0';
++      cursor_x = font_driver_get_message_width(font, text, n, 1.0f);
++      if (cursor_x < avail)
++         break;
++      cursor_x = 0.0f;
++   }
++   len = MIN(len - start, (int)sizeof(text) - 1);
++   memcpy(text, buffer + start, len);
++   text[len] = '\0';
++   while (len > 0 && font_driver_get_message_width(font, text, len, 1.0f) > avail)
++      text[--len] = '\0';
++
++   gfx_display_draw_text(font, text, field_x + pad,
++         field_y + row_h * 0.5f + font->size * 0.32f,
++         video_width, video_height, 0x101828ff,
++         TEXT_ALIGN_LEFT, 1.0f, false, 0.0f, false);
++
++   xmb_mix_color(color, accent, 0.5f, 0.0f, 1.0f);
++   gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++         (int)(field_x + pad + cursor_x), (int)(field_y + row_h * 0.18f),
++         (unsigned)MAX(unit * 0.04f, 2.0f), (unsigned)(row_h * 0.64f),
++         video_width, video_height, color, NULL);
++
++   /* Keys */
++   key_h = row_h - unit * 0.08f;
++   for (row = 0; row < AGSP_OSK_ROWS; row++)
++   {
++      const struct agsp_osk_key *keys = agsp_osk_row(agsp_osk.mode, row);
++      int n        = agsp_osk_row_keys(agsp_osk.mode, row);
++      float key_x  = field_x;
++      float key_y  = field_y + row_h + space + row * row_h;
++
++      for (key = 0; key < n; key++)
++      {
++         uint32_t text_color = 0xffffffff;
++         bool is_char        = keys[key].type == 'c';
++         float key_w         = keys[key].width * (field_w / 12.0f);
++         float draw_w        = key_w - unit * 0.08f;
++
++         if (row == agsp_osk.row && key == agsp_osk.key)
++         {
++            xmb_mix_color(color, pale, 1.0f, 0.0f, 0.96f);
++            text_color       = 0x0c1018ff;
++         }
++         else if (keys[key].type == 'h' && agsp_osk.mode == AGSP_OSK_UPPER)
++            xmb_mix_color(color, accent, 1.5f, 0.0f, 0.95f);
++         else if (is_char)
++            xmb_mix_color(color, accent, 0.12f, 0.0f, 0.65f);
++         else
++            xmb_mix_color(color, accent, 0.85f, 0.0f, 0.85f);
++
++         xmb_draw_rounded_rect(key_x, key_y, draw_w, key_h, key_h * 0.32f,
++               p_disp, userdata, video_width, video_height, color);
++         gfx_display_draw_text(font,
++               agsp_osk.mode == AGSP_OSK_UPPER ? keys[key].shifted : keys[key].normal,
++               key_x + draw_w * 0.5f,
++               key_y + key_h  * 0.5f + font->size * 0.32f,
++               video_width, video_height, text_color,
++               TEXT_ALIGN_CENTER, is_char ? 1.0f : 0.8f, false, 0.0f, false);
++         key_x += key_w;
++      }
++   }
++
++   agsp_osk_hint(hint, sizeof(hint));
++   gfx_display_draw_text(font, hint, video_width * 0.5f,
++         y + h - row_h * 0.7f * 0.35f,
++         video_width, video_height, 0xc8cfdeff,
++         TEXT_ALIGN_CENTER, 0.62f, false, 0.0f, false);
++}
++
+ static void xmb_render_messagebox_internal(
+       void *userdata,
+       gfx_display_t *p_disp,
+@@ -1089,6 +1340,7 @@ static void xmb_render_messagebox_internal(
+    int usable_width                  = 0;
+    struct string_list list           = {0};
+    bool input_dialog_display_kb      = false;
++   uint32_t text_color               = 0x444444ff;
+    char wrapped_message[MENU_LABEL_MAX_LENGTH];
+ 
+    wrapped_message[0]                = '\0';
+@@ -1117,7 +1369,7 @@ static void xmb_render_messagebox_internal(
+ 
+    input_dialog_display_kb = menu_input_dialog_get_display_kb();
+    line_height             = xmb->font->size * 1.30f;
+-   y_position              = (input_dialog_display_kb) ? video_height / 4 : video_height / 2;
++   y_position              = (input_dialog_display_kb) ? video_height * 0.17f : video_height / 2;
+    x                       = video_width / 2;
+    y                       = y_position - (list.size - 1) * line_height / 2;
+ 
+@@ -1139,21 +1391,37 @@ static void xmb_render_messagebox_internal(
+    if (dispctx && dispctx->blend_begin)
+       dispctx->blend_begin(userdata);
+ 
+-   gfx_display_draw_texture_slice(
+-         p_disp,
+-         userdata,
+-         video_width,
+-         video_height,
+-         x - (longest_width / 2) - xmb->margins_dialog,
+-         y + xmb->margins_slice - xmb->margins_dialog,
+-         256, 256,
+-         longest_width + (xmb->margins_dialog * 2),
+-         (line_height * list.size) + (xmb->margins_dialog * 2),
+-         video_width, video_height,
+-         NULL,
+-         xmb->margins_slice, xmb->last_scale_factor,
+-         xmb->textures.list[XMB_TEXTURE_DIALOG_SLICE],
+-         mymat);
++   /* AGSP: the editors have the colour of the theme */
++   if (agsp_editor_is_open())
++   {
++      float accent[3], color[16];
++      float h    = (line_height * list.size) + (xmb->margins_dialog * 2);
++      text_color = 0xffffffff;
++      xmb_get_accent_color(accent);
++      xmb_mix_color(color, accent, 0.85f, 0.0f, 0.92f);
++      xmb_draw_rounded_rect(
++            x - (longest_width / 2) - xmb->margins_dialog,
++            y + xmb->margins_slice  - xmb->margins_dialog,
++            longest_width + (xmb->margins_dialog * 2), h,
++            (h < 80.0f) ? h * 0.3f : 24.0f,
++            p_disp, userdata, video_width, video_height, color);
++   }
++   else
++      gfx_display_draw_texture_slice(
++            p_disp,
++            userdata,
++            video_width,
++            video_height,
++            x - (longest_width / 2) - xmb->margins_dialog,
++            y + xmb->margins_slice - xmb->margins_dialog,
++            256, 256,
++            longest_width + (xmb->margins_dialog * 2),
++            (line_height * list.size) + (xmb->margins_dialog * 2),
++            video_width, video_height,
++            NULL,
++            xmb->margins_slice, xmb->last_scale_factor,
++            xmb->textures.list[XMB_TEXTURE_DIALOG_SLICE],
++            mymat);
+ 
+    for (i = 0; i < list.size; i++)
+    {
+@@ -1163,24 +1431,12 @@ static void xmb_render_messagebox_internal(
+          gfx_display_draw_text(xmb->font, msg,
+                x - (longest_width / 2.0),
+                y + ((i + 0.85) * line_height),
+-               video_width, video_height, 0x444444ff,
++               video_width, video_height, text_color,
+                TEXT_ALIGN_LEFT, 1.0f, false, 0.0f, false);
+    }
+ 
+    if (input_dialog_display_kb)
+-   {
+-      input_driver_state_t *input_st = input_state_get_ptr();
+-      gfx_display_draw_keyboard(
+-            p_disp,
+-            userdata,
+-            video_width,
+-            video_height,
+-            xmb->textures.list[XMB_TEXTURE_KEY_HOVER],
+-            xmb->font,
+-            input_st->osk_grid,
+-            input_st->osk_ptr,
+-            0xffffffff);
+-   }
++      xmb_draw_agsp_keyboard(xmb, p_disp, userdata, video_width, video_height, mymat);
+ 
+    string_list_deinitialize(&list);
+ }
+@@ -7884,18 +8140,6 @@ error:
+       xmb_hide_fullscreen_thumbnails(xmb, false);
+ }
+ 
+-static void agsp_set_color(float *color, float r, float g, float b, float a)
+-{
+-   int i;
+-   for (i = 0; i < 16; i += 4)
+-   {
+-      color[i]     = r;
+-      color[i + 1] = g;
+-      color[i + 2] = b;
+-      color[i + 3] = a;
+-   }
+-}
+-
+ /* AGSP: charge of the wireless controllers, bottom right.
+  * The controller daemon writes "port percent charging" lines. */
+ #define AGSP_BATTERY_FILE "/tmp/ra_battery"
+@@ -9008,16 +9252,15 @@ static void xmb_frame(void *data, video_frame_info_t *video_info)
+          color_theme,
+          settings, selection);
+ 
+-   if (input_dialog_display_kb)
++   if (agsp_editor_is_open())
++   {
++      agsp_editor_text(msg, sizeof(msg));
++      render_background           = true;
++   }
++   else if (input_dialog_display_kb)
+    {
+-      const char *str             = menu_input_dialog_get_buffer();
+-      const char *label           = menu_st->input_dialog_kb_label;
+-      size_t _len                 = strlcpy(msg, label, sizeof(msg) - 2);
+-      msg[  _len]                 = '\n';
+-      msg[++_len]                 = '\0';
+-      strlcpy(msg       + _len,
+-            str,
+-            sizeof(msg) - _len);
++      /* The keyboard shows the text itself */
++      strlcpy(msg, menu_st->input_dialog_kb_label, sizeof(msg));
+       render_background           = true;
+    }
+ 

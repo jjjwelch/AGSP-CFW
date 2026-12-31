@@ -1,7 +1,7 @@
 From 8cbd2861e32f70f844f7618289c8dc450eb7cce4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 29 Dec 2026 23:24:49 -0500
-Subject: [PATCH 4/9] Recover driver, notification, dropdown and menu audio
+Subject: [PATCH 04/10] Recover driver, notification, dropdown and menu audio
  changes
 
 ---
