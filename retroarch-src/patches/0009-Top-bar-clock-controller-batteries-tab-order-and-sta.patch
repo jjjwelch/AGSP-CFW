@@ -1,0 +1,271 @@
+From 7505aa9d2985028ec9b38670488bf6c5579c3092 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 19:30:43 -0500
+Subject: [PATCH 9/9] Top bar clock, controller batteries, tab order and start
+ tab; four menu screens match the original
+
+---
+ menu/drivers/xmb.c | 184 ++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 174 insertions(+), 10 deletions(-)
+
+diff --git a/menu/drivers/xmb.c b/menu/drivers/xmb.c
+index c81c705..3bd280c 100644
+--- a/menu/drivers/xmb.c
++++ b/menu/drivers/xmb.c
+@@ -44,6 +44,7 @@
+ 
+ #include "../menu_driver.h"
+ #include "../menu_agsp.h"
++#include <time.h>
+ #include "../menu_entries.h"
+ #include "../menu_screensaver.h"
+ 
+@@ -2521,6 +2522,9 @@ static void xmb_populate_dynamic_icons(xmb_handle_t *xmb)
+    }
+ }
+ 
++/* set by xmb_favorites_tab_index() until that tab is reached */
++static unsigned xmb_start_tab = 0;
++
+ static void xmb_list_switch(xmb_handle_t *xmb)
+ {
+    gfx_animation_ctx_entry_t anim_entry;
+@@ -2541,6 +2545,12 @@ static void xmb_list_switch(xmb_handle_t *xmb)
+       dir = 1;
+ 
+    xmb->categories_active_idx += dir;
++   /* AGSP: the start tab is more than one step away */
++   if (xmb_start_tab && xmb_start_tab == xmb->categories_selection_ptr)
++   {
++      xmb->categories_active_idx  = (unsigned)xmb->categories_selection_ptr;
++      xmb_start_tab               = 0;
++   }
+ 
+    if (     (xmb_system_tab == XMB_SYSTEM_TAB_MAIN)
+          || (xmb_system_tab == XMB_SYSTEM_TAB_SETTINGS))
+@@ -2962,7 +2972,7 @@ unsigned xmb_favorites_tab_index(void)
+    if (xmb)
+       for (i = 0; i <= xmb->system_tab_end; i++)
+          if (xmb->tabs[i] == XMB_SYSTEM_TAB_FAVORITES)
+-            return i;
++            return (xmb_start_tab = i);
+    return 0;
+ }
+ 
+@@ -7874,6 +7884,151 @@ error:
+       xmb_hide_fullscreen_thumbnails(xmb, false);
+ }
+ 
++static void agsp_set_color(float *color, float r, float g, float b, float a)
++{
++   int i;
++   for (i = 0; i < 16; i += 4)
++   {
++      color[i]     = r;
++      color[i + 1] = g;
++      color[i + 2] = b;
++      color[i + 3] = a;
++   }
++}
++
++/* AGSP: charge of the wireless controllers, bottom right.
++ * The controller daemon writes "port percent charging" lines. */
++#define AGSP_BATTERY_FILE "/tmp/ra_battery"
++#define AGSP_BATTERY_MAX  8
++
++struct agsp_battery
++{
++   int port;
++   int percent;
++   int charging;
++};
++
++static int agsp_battery_compare(const void *a, const void *b)
++{
++   return ((const struct agsp_battery*)a)->port - ((const struct agsp_battery*)b)->port;
++}
++
++/* Reads the file once a second */
++static int agsp_battery_read(const struct agsp_battery **list)
++{
++   static struct agsp_battery batteries[AGSP_BATTERY_MAX];
++   static int count      = 0;
++   static time_t checked = 0;
++   time_t now            = time(NULL);
++
++   *list                 = batteries;
++
++   if (now != checked)
++   {
++      FILE *f;
++      count   = 0;
++      checked = now;
++
++      if ((f = fopen(AGSP_BATTERY_FILE, "r")))
++      {
++         struct agsp_battery b;
++         while (count < AGSP_BATTERY_MAX
++               && fscanf(f, "%d %d %d", &b.port, &b.percent, &b.charging) == 3)
++         {
++            int i;
++            for (i = 0; i < count; i++)
++               if (batteries[i].port == b.port)
++                  break;
++            if (i < count)
++               continue;
++            b.percent          = MAX(0, MIN(b.percent, 100));
++            batteries[count++] = b;
++         }
++         fclose(f);
++         qsort(batteries, count, sizeof(*batteries), agsp_battery_compare);
++      }
++   }
++
++   return count;
++}
++
++static void xmb_draw_controller_batteries(xmb_handle_t *xmb,
++      gfx_display_t *p_disp, void *userdata, settings_t *settings,
++      unsigned video_width, unsigned video_height, bool shadows_enable)
++{
++   const struct agsp_battery *list;
++   char name[AGSP_BATTERY_MAX][8];
++   float name_width[AGSP_BATTERY_MAX];
++   const float scale = 0.72f;
++   float icon        = xmb->icon_size;
++   float gap         = icon * 0.1f;
++   float width       = icon * 0.4f;
++   float height      = icon * 0.19f;
++   float space       = icon * 0.36f;
++   float alpha       = MIN(xmb->alpha, 1.0f);
++   float total       = -space;
++   float x, y_text, y;
++   int i, count      = agsp_battery_read(&list);
++
++   if (count < 1)
++      return;
++
++   for (i = 0; i < count; i++)
++   {
++      size_t _len   = snprintf(name[i], sizeof(name[i]), "P%d", list[i].port);
++      name_width[i] = font_driver_get_message_width(xmb->font, name[i], _len, scale);
++      total        += space + name_width[i] + gap + width + 2.0f;
++   }
++
++   x      = video_width  - xmb->margins_title_left - total;
++   y_text = video_height - xmb->margins_title_bottom;
++   y      = y_text - height;
++
++   for (i = 0; i < count; i++)
++   {
++      int left;
++      float frame[16], inside[16], fill[16];
++      float level = (width - 4.0f) * list[i].percent / 100.0f;
++
++      agsp_set_color(frame,  1.0f, 1.0f, 1.0f, alpha * 0.85f);
++      agsp_set_color(inside, 0.0f, 0.0f, 0.0f, alpha * 0.85f);
++      if (list[i].charging)
++         agsp_set_color(fill, 0.3f,  0.65f, 1.0f,  alpha);
++      else if (list[i].percent > 50)
++         agsp_set_color(fill, 0.25f, 0.8f,  0.35f, alpha);
++      else if (list[i].percent > 20)
++         agsp_set_color(fill, 0.95f, 0.8f,  0.2f,  alpha);
++      else
++         agsp_set_color(fill, 0.9f,  0.25f, 0.2f,  alpha);
++
++      xmb_draw_text(shadows_enable, xmb, settings, name[i],
++            x, y_text, scale, 1, TEXT_ALIGN_LEFT,
++            video_width, video_height, xmb->font);
++      x   += name_width[i] + gap;
++      left = (int)x;
++
++      gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++            left, (int)y, (unsigned)width, (unsigned)height,
++            video_width, video_height, frame, NULL);
++      gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++            left + 1, (int)y + 1,
++            (unsigned)MAX(width - 2.0f, 0), (unsigned)MAX(height - 2.0f, 0),
++            video_width, video_height, inside, NULL);
++      if (level >= 1.0f)
++         gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++               left + 2, (int)y + 2,
++               (unsigned)level, (unsigned)MAX(height - 4.0f, 0),
++               video_width, video_height, fill, NULL);
++      /* the terminal */
++      gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++            (int)(x + width), (int)(y + height * 0.3f),
++            2, (unsigned)(height * 0.4f),
++            video_width, video_height, frame, NULL);
++
++      x += width + 2.0f + space;
++   }
++}
++
+ static void xmb_frame(void *data, video_frame_info_t *video_info)
+ {
+    math_matrix_4x4 mymat;
+@@ -8675,10 +8830,11 @@ static void xmb_frame(void *data, video_frame_info_t *video_info)
+       }
+    }
+ 
+-   if (timedate_enable)
++   /* AGSP: the clock is always there, in one format with 12 or 24 hours */
+    {
+-      gfx_display_ctx_datetime_t datetime;
+       char timedate[256];
++      time_t now;
++      struct tm tm;
+       size_t _len  = 0;
+       size_t x_pos = 0;
+ 
+@@ -8688,6 +8844,7 @@ static void xmb_frame(void *data, video_frame_info_t *video_info)
+       if (!xmb->assets_missing)
+       {
+          float margin_offset = -(xmb->icon_size / 2) - (7 * xmb->last_scale_factor);
++         float clock_offset  = xmb->icon_size * 0.33f;
+ 
+          if (dispctx && dispctx->blend_begin)
+             dispctx->blend_begin(userdata);
+@@ -8698,11 +8855,12 @@ static void xmb_frame(void *data, video_frame_info_t *video_info)
+                video_width,
+                video_height,
+                shadows_enable,
+-               xmb->icon_size,
+-               xmb->icon_size,
++               (int)(xmb->icon_size * 0.34f),
++               (int)(xmb->icon_size * 0.34f),
+                xmb->textures.list[XMB_TEXTURE_CLOCK],
+-               video_width - xmb->margins_title_left + margin_offset - x_pos,
+-               xmb->icon_size + xmb->margins_title_top + margin_offset,
++               video_width - xmb->margins_title_left + margin_offset - x_pos + clock_offset,
++               xmb->icon_size + xmb->margins_title_top + margin_offset
++                     - clock_offset - (6 * xmb->last_scale_factor),
+                video_width,
+                video_height,
+                1,
+@@ -8715,9 +8873,12 @@ static void xmb_frame(void *data, video_frame_info_t *video_info)
+             dispctx->blend_end(userdata);
+       }
+ 
+-      datetime.time_mode      = settings->uints.menu_timedate_style;
+-      datetime.date_separator = settings->uints.menu_timedate_date_separator;
+-      _len = menu_display_timedate(&datetime, timedate, sizeof(timedate));
++      time(&now);
++      localtime_r(&now, &tm);
++      _len = strftime(timedate, sizeof(timedate),
++               (    settings->uints.menu_timedate_style >= MENU_TIMEDATE_STYLE_YMD_HMS_AMPM
++                 && settings->uints.menu_timedate_style <= MENU_TIMEDATE_STYLE_HM_AMPM)
++            ? "%m/%d/%y %I:%M %p" : "%m/%d/%y %H:%M", &tm);
+ 
+       title_header_max_width = x_pos + font_driver_get_message_width(
+             xmb->font, timedate, _len, 1.0f);
+@@ -8823,6 +8984,9 @@ static void xmb_frame(void *data, video_frame_info_t *video_info)
+             video_width, video_height, xmb->font);
+    }
+ 
++   xmb_draw_controller_batteries(xmb, p_disp, userdata, settings,
++         video_width, video_height, shadows_enable);
++
+    if (xmb->font && xmb->font->renderer && xmb->font->renderer->flush)
+       xmb->font->renderer->flush(video_width,
+             video_height, xmb->font->renderer_data);
