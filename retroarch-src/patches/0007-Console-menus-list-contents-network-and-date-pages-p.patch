@@ -1,0 +1,1217 @@
+From 549ebca07b94b7a83dd6b76b90fa3685b7fc818b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 19:15:11 -0500
+Subject: [PATCH 7/7] Console menus: list contents, network and date pages,
+ playlist icon picker, rumble test
+
+---
+ configuration.c                   |   2 +
+ menu/cbs/menu_cbs_deferred_push.c |  10 +
+ menu/cbs/menu_cbs_get_value.c     |  19 ++
+ menu/cbs/menu_cbs_left.c          |  12 +
+ menu/cbs/menu_cbs_ok.c            |  69 ++++++
+ menu/cbs/menu_cbs_title.c         |   6 +
+ menu/drivers/xmb.c                |  16 ++
+ menu/menu_agsp.c                  | 385 ++++++++++++++++++++++++++++++
+ menu/menu_agsp.h                  |  17 ++
+ menu/menu_displaylist.c           | 110 ++++++++-
+ menu/menu_displaylist.h           |   2 +
+ menu/menu_setting.c               |  64 ++---
+ playlist.c                        |   1 +
+ playlist.h                        |   2 +
+ 14 files changed, 683 insertions(+), 32 deletions(-)
+
+diff --git a/configuration.c b/configuration.c
+index 45e5f1b..f862abf 100644
+--- a/configuration.c
++++ b/configuration.c
+@@ -747,6 +747,8 @@ static const enum bluetooth_driver_enum BLUETOOTH_DEFAULT_DRIVER = BLUETOOTH_NUL
+ 
+ #if defined(HAVE_LAKKA)
+ static const enum wifi_driver_enum WIFI_DEFAULT_DRIVER = WIFI_CONNMANCTL;
++#elif defined(HAVE_WIFI)
++static const enum wifi_driver_enum WIFI_DEFAULT_DRIVER = WIFI_NMCLI;
+ #else
+ static const enum wifi_driver_enum WIFI_DEFAULT_DRIVER = WIFI_NULL;
+ #endif
+diff --git a/menu/cbs/menu_cbs_deferred_push.c b/menu/cbs/menu_cbs_deferred_push.c
+index 2c1ddf2..1823b09 100644
+--- a/menu/cbs/menu_cbs_deferred_push.c
++++ b/menu/cbs/menu_cbs_deferred_push.c
+@@ -210,6 +210,8 @@ GENERIC_DEFERRED_PUSH(deferred_push_bluetooth_settings_list,        DISPLAYLIST_
+ GENERIC_DEFERRED_PUSH(deferred_push_wifi_settings_list,             DISPLAYLIST_WIFI_SETTINGS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_wifi_networks_list,             DISPLAYLIST_WIFI_NETWORKS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_network_settings_list,          DISPLAYLIST_NETWORK_SETTINGS_LIST)
++GENERIC_DEFERRED_PUSH(deferred_push_netcfg_settings_list,           DISPLAYLIST_NETCFG_SETTINGS_LIST)
++GENERIC_DEFERRED_PUSH(deferred_push_datetime_settings_list,         DISPLAYLIST_DATETIME_SETTINGS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_subsystem_settings_list,        DISPLAYLIST_SUBSYSTEM_SETTINGS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_network_hosting_settings_list,  DISPLAYLIST_NETWORK_HOSTING_SETTINGS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_netplay_kick_list,              DISPLAYLIST_NETPLAY_KICK_LIST)
+@@ -222,7 +224,9 @@ GENERIC_DEFERRED_PUSH(deferred_push_lakka_switch_options_list,      DISPLAYLIST_
+ GENERIC_DEFERRED_PUSH(deferred_push_user_settings_list,             DISPLAYLIST_USER_SETTINGS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_directory_settings_list,        DISPLAYLIST_DIRECTORY_SETTINGS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_privacy_settings_list,          DISPLAYLIST_PRIVACY_SETTINGS_LIST)
++#ifdef HAVE_MIDI
+ GENERIC_DEFERRED_PUSH(deferred_push_midi_settings_list,             DISPLAYLIST_MIDI_SETTINGS_LIST)
++#endif
+ GENERIC_DEFERRED_PUSH(deferred_push_audio_settings_list,            DISPLAYLIST_AUDIO_SETTINGS_LIST)
+ GENERIC_DEFERRED_PUSH(deferred_push_audio_output_settings_list,            DISPLAYLIST_AUDIO_OUTPUT_SETTINGS_LIST)
+ #ifdef HAVE_MICROPHONE
+@@ -640,6 +644,7 @@ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_shader_parameter,
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_shader_preset_parameter, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_VIDEO_SHADER_PRESET_PARAMETER)
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_playlist_default_core, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_DEFAULT_CORE)
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_playlist_label_display_mode, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LABEL_DISPLAY_MODE)
++GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_playlist_icon, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_ICON)
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_playlist_right_thumbnail_mode, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE)
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_playlist_left_thumbnail_mode, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE)
+ GENERIC_DEFERRED_PUSH_GENERAL(deferred_push_dropdown_box_list_playlist_sort_mode, PUSH_DEFAULT, DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_SORT_MODE)
+@@ -694,6 +699,7 @@ static int menu_cbs_init_bind_deferred_push_compare_label(
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_VIDEO_SHADER_PRESET_PARAMETER, deferred_push_dropdown_box_list_shader_preset_parameter},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_DEFAULT_CORE, deferred_push_dropdown_box_list_playlist_default_core},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LABEL_DISPLAY_MODE, deferred_push_dropdown_box_list_playlist_label_display_mode},
++      {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON, deferred_push_dropdown_box_list_playlist_icon},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE, deferred_push_dropdown_box_list_playlist_right_thumbnail_mode},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE, deferred_push_dropdown_box_list_playlist_left_thumbnail_mode},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_SORT_MODE, deferred_push_dropdown_box_list_playlist_sort_mode},
+@@ -748,6 +754,8 @@ static int menu_cbs_init_bind_deferred_push_compare_label(
+       {MENU_ENUM_LABEL_DEFERRED_CHEEVOS_VISIBILITY_SETTINGS_LIST, deferred_push_cheevos_visibility_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_UPDATER_SETTINGS_LIST, deferred_push_updater_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_NETWORK_SETTINGS_LIST, deferred_push_network_settings_list},
++      {MENU_ENUM_LABEL_DEFERRED_NETCFG_SETTINGS_LIST, deferred_push_netcfg_settings_list},
++      {MENU_ENUM_LABEL_DEFERRED_DATETIME_SETTINGS_LIST, deferred_push_datetime_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_SUBSYSTEM_SETTINGS_LIST, deferred_push_subsystem_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_NETWORK_HOSTING_SETTINGS_LIST, deferred_push_network_hosting_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_NETPLAY_KICK_LIST, deferred_push_netplay_kick_list},
+@@ -763,7 +771,9 @@ static int menu_cbs_init_bind_deferred_push_compare_label(
+       {MENU_ENUM_LABEL_DEFERRED_USER_SETTINGS_LIST, deferred_push_user_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_DIRECTORY_SETTINGS_LIST, deferred_push_directory_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_PRIVACY_SETTINGS_LIST, deferred_push_privacy_settings_list},
++#ifdef HAVE_MIDI
+       {MENU_ENUM_LABEL_DEFERRED_MIDI_SETTINGS_LIST, deferred_push_midi_settings_list},
++#endif
+ #ifdef HAVE_NETWORKING
+       {MENU_ENUM_LABEL_DEFERRED_CORE_CONTENT_DIRS_LIST, deferred_push_core_content_dirs_list},
+       {MENU_ENUM_LABEL_DEFERRED_CORE_CONTENT_DIRS_SUBDIR_LIST, deferred_push_core_content_dirs_subdir_list},
+diff --git a/menu/cbs/menu_cbs_get_value.c b/menu/cbs/menu_cbs_get_value.c
+index f8862f0..3117d5b 100644
+--- a/menu/cbs/menu_cbs_get_value.c
++++ b/menu/cbs/menu_cbs_get_value.c
+@@ -24,6 +24,7 @@
+ #include "../menu_driver.h"
+ #include "../../gfx/gfx_animation.h"
+ #include "../menu_cbs.h"
++#include "../menu_agsp.h"
+ #if defined(HAVE_CG) || defined(HAVE_GLSL) || defined(HAVE_SLANG) || defined(HAVE_HLSL)
+ #include "../menu_shader.h"
+ #endif
+@@ -1468,6 +1469,20 @@ static size_t menu_action_setting_disp_set_label_playlist_associations(file_list
+    return strlcpy(s, msg_hash_to_str(MENU_ENUM_LABEL_VALUE_NOT_AVAILABLE), len);
+ }
+ 
++static size_t menu_action_setting_disp_set_label_playlist_icon(
++      file_list_t* list,
++      unsigned *w, unsigned type, unsigned i,
++      const char *label,
++      char *s, size_t len,
++      const char *path,
++      char *s2, size_t len2)
++{
++   *w = 19;
++   if (!string_is_empty(path))
++      strlcpy(s2, path, len2);
++   return agsp_playlist_icon_get(s, len);
++}
++
+ static size_t menu_action_setting_disp_set_label_playlist_label_display_mode(
+       file_list_t* list,
+       unsigned *w, unsigned type, unsigned i,
+@@ -2046,6 +2061,10 @@ static int menu_cbs_init_bind_get_string_representation_compare_label(
+             BIND_ACTION_GET_VALUE(cbs,
+                   menu_action_setting_disp_set_label_playlist_label_display_mode);
+             break;
++         case MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON:
++            BIND_ACTION_GET_VALUE(cbs,
++                  menu_action_setting_disp_set_label_playlist_icon);
++            break;
+          case MENU_ENUM_LABEL_PLAYLIST_MANAGER_RIGHT_THUMBNAIL_MODE:
+             BIND_ACTION_GET_VALUE(cbs,
+                   menu_action_setting_disp_set_label_playlist_right_thumbnail_mode);
+diff --git a/menu/cbs/menu_cbs_left.c b/menu/cbs/menu_cbs_left.c
+index afd6de0..97c96c1 100644
+--- a/menu/cbs/menu_cbs_left.c
++++ b/menu/cbs/menu_cbs_left.c
+@@ -1279,6 +1279,18 @@ int menu_cbs_init_bind_left(menu_file_list_cbs_t *cbs,
+       }
+    }
+ 
++   /* AGSP: these main menu entries are settings, but left has
++    * to change the tab there as it does on the other entries */
++   if (     string_is_equal(menu_label, msg_hash_to_str(MENU_ENUM_LABEL_MAIN_MENU))
++         && (   string_is_equal(label, msg_hash_to_str(MENU_ENUM_LABEL_BT_OFF))
++             || string_is_equal(label, msg_hash_to_str(MENU_ENUM_LABEL_OD_COMMANDER))
++             || string_is_equal(label, msg_hash_to_str(MENU_ENUM_LABEL_RESTART_RETROARCH))
++             || string_is_equal(label, msg_hash_to_str(MENU_ENUM_LABEL_DELETE_SCREENSHOT))))
++   {
++      BIND_ACTION_LEFT(cbs, action_left_mainmenu);
++      return 0;
++   }
++
+    if (cbs->setting)
+    {
+       const char *parent_group   = cbs->setting->parent_group;
+diff --git a/menu/cbs/menu_cbs_ok.c b/menu/cbs/menu_cbs_ok.c
+index a40a05f..bd2a6ae 100644
+--- a/menu/cbs/menu_cbs_ok.c
++++ b/menu/cbs/menu_cbs_ok.c
+@@ -46,6 +46,7 @@
+ 
+ #include "../menu_driver.h"
+ #include "../menu_cbs.h"
++#include "../menu_agsp.h"
+ #include "../menu_entries.h"
+ #include "../menu_setting.h"
+ #if defined(HAVE_CG) || defined(HAVE_GLSL) || defined(HAVE_SLANG) || defined(HAVE_HLSL)
+@@ -279,6 +280,8 @@ static enum msg_hash_enums action_ok_dl_to_enum(unsigned lbl)
+          return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_DEFAULT_CORE;
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_LABEL_DISPLAY_MODE:
+          return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LABEL_DISPLAY_MODE;
++      case ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_ICON:
++         return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON;
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE:
+          return MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE;
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE:
+@@ -437,6 +440,10 @@ static enum msg_hash_enums action_ok_dl_to_enum(unsigned lbl)
+          return MENU_ENUM_LABEL_DEFERRED_SUBSYSTEM_SETTINGS_LIST;
+       case ACTION_OK_DL_NETWORK_SETTINGS_LIST:
+          return MENU_ENUM_LABEL_DEFERRED_NETWORK_SETTINGS_LIST;
++      case ACTION_OK_DL_NETCFG_SETTINGS_LIST:
++         return MENU_ENUM_LABEL_DEFERRED_NETCFG_SETTINGS_LIST;
++      case ACTION_OK_DL_DATETIME_SETTINGS_LIST:
++         return MENU_ENUM_LABEL_DEFERRED_DATETIME_SETTINGS_LIST;
+       case ACTION_OK_DL_BLUETOOTH_SETTINGS_LIST:
+          return MENU_ENUM_LABEL_DEFERRED_BLUETOOTH_SETTINGS_LIST;
+       case ACTION_OK_DL_WIFI_SETTINGS_LIST:
+@@ -841,6 +848,15 @@ int generic_action_ok_displaylist_push(
+          info.enum_idx      = MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LABEL_DISPLAY_MODE;
+          dl_type            = DISPLAYLIST_GENERIC;
+          break;
++      case ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_ICON:
++         info.type          = type;
++         info.directory_ptr = idx;
++         info_path          = path;
++         info_label         = msg_hash_to_str(
++               MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON);
++         info.enum_idx      = MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON;
++         dl_type            = DISPLAYLIST_GENERIC;
++         break;
+       case ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE:
+          info.type          = type;
+          info.directory_ptr = idx;
+@@ -1804,6 +1820,8 @@ int generic_action_ok_displaylist_push(
+       case ACTION_OK_DL_CHEEVOS_APPEARANCE_SETTINGS_LIST:
+       case ACTION_OK_DL_CHEEVOS_VISIBILITY_SETTINGS_LIST:
+       case ACTION_OK_DL_UPDATER_SETTINGS_LIST:
++      case ACTION_OK_DL_NETCFG_SETTINGS_LIST:
++      case ACTION_OK_DL_DATETIME_SETTINGS_LIST:
+       case ACTION_OK_DL_NETWORK_SETTINGS_LIST:
+       case ACTION_OK_DL_NETWORK_HOSTING_SETTINGS_LIST:
+       case ACTION_OK_DL_NETPLAY_KICK_LIST:
+@@ -6547,6 +6565,8 @@ STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_configurations_list, ACTION_OK_DL_CONFIG
+ STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_saving_list, ACTION_OK_DL_SAVING_SETTINGS_LIST)
+ STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_cloud_sync_list, ACTION_OK_DL_CLOUD_SYNC_SETTINGS_LIST)
+ STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_network_list, ACTION_OK_DL_NETWORK_SETTINGS_LIST)
++STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_netcfg_list, ACTION_OK_DL_NETCFG_SETTINGS_LIST)
++STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_datetime_list, ACTION_OK_DL_DATETIME_SETTINGS_LIST)
+ STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_network_hosting_list, ACTION_OK_DL_NETWORK_HOSTING_SETTINGS_LIST)
+ STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_netplay_kick_list, ACTION_OK_DL_NETPLAY_KICK_LIST)
+ STATIC_DEFAULT_ACTION_OK_FUNC(action_ok_netplay_ban_list, ACTION_OK_DL_NETPLAY_BAN_LIST)
+@@ -7427,6 +7447,13 @@ end:
+ }
+ 
+ 
++static int action_ok_push_dropdown_item_playlist_icon(const char *path,
++      const char *label, unsigned type, size_t idx, size_t entry_idx)
++{
++   agsp_playlist_icon_set((idx && path) ? path : "");
++   return action_cancel_pop_default(NULL, NULL, 0, 0);
++}
++
+ static int action_ok_push_dropdown_item_playlist_label_display_mode(
+       const char *path,
+       const char *label, unsigned type, size_t idx, size_t entry_idx)
+@@ -8116,6 +8143,38 @@ static int action_ok_playlist_default_core(const char *path,
+          ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_DEFAULT_CORE);
+ }
+ 
++static int action_ok_playlist_icon(const char *path,
++      const char *label, unsigned type, size_t idx, size_t entry_idx)
++{
++   return generic_dropdown_box_list(idx,
++         ACTION_OK_DL_DROPDOWN_BOX_LIST_PLAYLIST_ICON);
++}
++
++/* Asks first: opens the No/Yes list of the setting. */
++static int action_ok_delete_screenshot(const char *path,
++      const char *label, unsigned type, size_t idx, size_t entry_idx)
++{
++   char enum_str[16];
++   snprintf(enum_str, sizeof(enum_str), "%d", MENU_ENUM_LABEL_DELETE_SCREENSHOT);
++   generic_action_ok_displaylist_push(enum_str, NULL, NULL, 0, idx, 0,
++         ACTION_OK_DL_DROPDOWN_BOX_LIST);
++   return 0;
++}
++
++static int action_ok_view_screenshot(const char *path,
++      const char *label, unsigned type, size_t idx, size_t entry_idx)
++{
++   xmb_view_current_thumbnail();
++   return 0;
++}
++
++static int action_ok_rumble_test(const char *path,
++      const char *label, unsigned type, size_t idx, size_t entry_idx)
++{
++   agsp_rumble_test();
++   return 0;
++}
++
+ static int action_ok_playlist_label_display_mode(const char *path,
+       const char *label, unsigned type, size_t idx, size_t entry_idx)
+ {
+@@ -9167,6 +9226,9 @@ static int menu_cbs_init_bind_ok_compare_label(menu_file_list_cbs_t *cbs,
+          {MENU_ENUM_LABEL_TAKE_SCREENSHOT,                     action_ok_screenshot},
+          {MENU_ENUM_LABEL_RENAME_ENTRY,                        action_ok_rename_entry},
+          {MENU_ENUM_LABEL_DELETE_ENTRY,                        action_ok_delete_entry},
++         {MENU_ENUM_LABEL_DELETE_SCREENSHOT,                    action_ok_delete_screenshot},
++         {MENU_ENUM_LABEL_VIEW_SCREENSHOT,                      action_ok_view_screenshot},
++         {MENU_ENUM_LABEL_RUMBLE_TEST,                          action_ok_rumble_test},
+          {MENU_ENUM_LABEL_MENU_DISABLE_KIOSK_MODE,             action_ok_disable_kiosk_mode},
+          {MENU_ENUM_LABEL_XMB_MAIN_MENU_ENABLE_SETTINGS,       action_ok_enable_settings},
+          {MENU_ENUM_LABEL_SHOW_WIMP,                           action_ok_show_wimp},
+@@ -9224,6 +9286,7 @@ static int menu_cbs_init_bind_ok_compare_label(menu_file_list_cbs_t *cbs,
+          {MENU_ENUM_LABEL_MANUAL_CONTENT_SCAN_DAT_FILE,        action_ok_manual_content_scan_dat_file},
+          {MENU_ENUM_LABEL_MANUAL_CONTENT_SCAN_START,           action_ok_manual_content_scan_start},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE, action_ok_playlist_label_display_mode},
++         {MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON,                action_ok_playlist_icon},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_RIGHT_THUMBNAIL_MODE,action_ok_playlist_right_thumbnail_mode},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_LEFT_THUMBNAIL_MODE,action_ok_playlist_left_thumbnail_mode},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_SORT_MODE,          action_ok_playlist_sort_mode},
+@@ -9390,6 +9453,8 @@ static int menu_cbs_init_bind_ok_compare_label(menu_file_list_cbs_t *cbs,
+          {MENU_ENUM_LABEL_NETPLAY_LOBBY_FILTERS,               action_ok_netplay_lobby_filters_list},
+          {MENU_ENUM_LABEL_SUBSYSTEM_SETTINGS,                  action_ok_subsystem_list},
+          {MENU_ENUM_LABEL_NETWORK_SETTINGS,                    action_ok_network_list},
++         {MENU_ENUM_LABEL_NETCFG_SETTINGS,                      action_ok_netcfg_list},
++         {MENU_ENUM_LABEL_DATETIME_SETTINGS,                    action_ok_datetime_list},
+          {MENU_ENUM_LABEL_LAKKA_SERVICES,                      action_ok_lakka_services},
+ #ifdef HAVE_LAKKA_SWITCH
+          {MENU_ENUM_LABEL_LAKKA_SWITCH_OPTIONS,                action_ok_lakka_switch_options},
+@@ -9463,6 +9528,7 @@ static int menu_cbs_init_bind_ok_compare_label(menu_file_list_cbs_t *cbs,
+          {MENU_ENUM_LABEL_SCREEN_RESOLUTION,                   action_ok_video_resolution},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_DEFAULT_CORE,       action_ok_playlist_default_core},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE, action_ok_playlist_label_display_mode},
++         {MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON,                action_ok_playlist_icon},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_RIGHT_THUMBNAIL_MODE,action_ok_playlist_right_thumbnail_mode},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_LEFT_THUMBNAIL_MODE,action_ok_playlist_left_thumbnail_mode},
+          {MENU_ENUM_LABEL_PLAYLIST_MANAGER_SORT_MODE,          action_ok_playlist_sort_mode},
+@@ -9617,6 +9683,9 @@ static int menu_cbs_init_bind_ok_compare_type(menu_file_list_cbs_t *cbs,
+          case MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_DEFAULT_CORE:
+             BIND_ACTION_OK(cbs, action_ok_push_dropdown_item_playlist_default_core);
+             break;
++         case MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_ICON:
++            BIND_ACTION_OK(cbs, action_ok_push_dropdown_item_playlist_icon);
++            break;
+          case MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_LABEL_DISPLAY_MODE:
+             BIND_ACTION_OK(cbs, action_ok_push_dropdown_item_playlist_label_display_mode);
+             break;
+diff --git a/menu/cbs/menu_cbs_title.c b/menu/cbs/menu_cbs_title.c
+index 8ecd9f1..e13c3a8 100644
+--- a/menu/cbs/menu_cbs_title.c
++++ b/menu/cbs/menu_cbs_title.c
+@@ -682,6 +682,8 @@ DEFAULT_TITLE_MACRO(action_get_netplay_ban_list,                MENU_ENUM_LABEL_
+ DEFAULT_TITLE_MACRO(action_get_netplay_lobby_filters_list,      MENU_ENUM_LABEL_VALUE_NETPLAY_LOBBY_FILTERS)
+ DEFAULT_TITLE_MACRO(action_get_subsystem_settings_list,         MENU_ENUM_LABEL_VALUE_SUBSYSTEM_SETTINGS)
+ DEFAULT_TITLE_MACRO(action_get_network_settings_list,           MENU_ENUM_LABEL_VALUE_NETWORK_SETTINGS)
++DEFAULT_TITLE_MACRO(action_get_netcfg_settings_list,            MENU_ENUM_LABEL_VALUE_NETCFG_SETTINGS)
++DEFAULT_TITLE_MACRO(action_get_datetime_settings_list,          MENU_ENUM_LABEL_VALUE_DATETIME_SETTINGS)
+ DEFAULT_TITLE_MACRO(action_get_netplay_lan_scan_settings_list,  MENU_ENUM_LABEL_VALUE_NETPLAY_LAN_SCAN_SETTINGS)
+ #ifdef HAVE_LAKKA
+ DEFAULT_TITLE_MACRO(action_get_lakka_services_list,             MENU_ENUM_LABEL_VALUE_LAKKA_SERVICES)
+@@ -724,6 +726,7 @@ DEFAULT_TITLE_MACRO(action_get_title_dropdown_video_shader_parameter_item,  MENU
+ DEFAULT_TITLE_MACRO(action_get_title_dropdown_video_shader_preset_parameter_item,  MENU_ENUM_LABEL_VALUE_VIDEO_SHADER_PARAMETERS)
+ DEFAULT_TITLE_MACRO(action_get_title_dropdown_playlist_default_core_item, MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_DEFAULT_CORE)
+ DEFAULT_TITLE_MACRO(action_get_title_dropdown_playlist_label_display_mode_item, MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE)
++DEFAULT_TITLE_MACRO(action_get_title_dropdown_playlist_icon_item, MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_ICON)
+ DEFAULT_TITLE_MACRO(action_get_title_dropdown_playlist_sort_mode_item, MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_SORT_MODE)
+ DEFAULT_TITLE_MACRO(action_get_title_manual_content_scan_list,  MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_LIST)
+ DEFAULT_TITLE_MACRO(action_get_title_dropdown_manual_content_scan_system_name_item, MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_SYSTEM_NAME)
+@@ -1038,6 +1041,8 @@ static int menu_cbs_init_bind_title_compare_label(menu_file_list_cbs_t *cbs,
+       {MENU_ENUM_LABEL_DEFERRED_NETPLAY_LOBBY_FILTERS_LIST,           action_get_netplay_lobby_filters_list},
+       {MENU_ENUM_LABEL_DEFERRED_SUBSYSTEM_SETTINGS_LIST,              action_get_subsystem_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_NETWORK_SETTINGS_LIST,                action_get_network_settings_list},
++      {MENU_ENUM_LABEL_DEFERRED_NETCFG_SETTINGS_LIST,                 action_get_netcfg_settings_list},
++      {MENU_ENUM_LABEL_DEFERRED_DATETIME_SETTINGS_LIST,               action_get_datetime_settings_list},
+       {MENU_ENUM_LABEL_DEFERRED_NETPLAY_LAN_SCAN_SETTINGS_LIST,       action_get_netplay_lan_scan_settings_list},
+ #ifdef HAVE_LAKKA
+       {MENU_ENUM_LABEL_DEFERRED_LAKKA_SERVICES_LIST,                  action_get_lakka_services_list},
+@@ -1834,6 +1839,7 @@ int menu_cbs_init_bind_title(menu_file_list_cbs_t *cbs,
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_VIDEO_SHADER_NUM_PASSES,                  action_get_title_dropdown_video_shader_num_pass_item},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_DEFAULT_CORE,                    action_get_title_dropdown_playlist_default_core_item},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LABEL_DISPLAY_MODE,              action_get_title_dropdown_playlist_label_display_mode_item},
++      {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_ICON,                            action_get_title_dropdown_playlist_icon_item},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_SORT_MODE,                       action_get_title_dropdown_playlist_sort_mode_item},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE,            action_get_title_thumbnails},
+       {MENU_ENUM_LABEL_DEFERRED_DROPDOWN_BOX_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE,             action_get_title_left_thumbnails},
+diff --git a/menu/drivers/xmb.c b/menu/drivers/xmb.c
+index 8630bab..23a38aa 100644
+--- a/menu/drivers/xmb.c
++++ b/menu/drivers/xmb.c
+@@ -5710,6 +5710,22 @@ static INLINE bool xmb_fullscreen_thumbnails_available(xmb_handle_t *xmb,
+    return ret;
+ }
+ 
++/* AGSP: "View Screenshot" entry, shows the thumbnail of the
++ * current content on the whole screen */
++void xmb_view_current_thumbnail(void)
++{
++   struct menu_state *menu_st = menu_state_get_ptr();
++   xmb_handle_t *xmb          = menu_st ? (xmb_handle_t*)menu_st->userdata : NULL;
++
++   if (     xmb
++         && xmb_fullscreen_thumbnails_available(xmb, menu_st)
++         && !xmb->show_fullscreen_thumbnails)
++   {
++      xmb_hide_fullscreen_thumbnails(xmb, false);
++      xmb_show_fullscreen_thumbnails(xmb, menu_st, menu_st->selection_ptr);
++   }
++}
++
+ static enum menu_action xmb_parse_menu_entry_action(
+       xmb_handle_t *xmb, enum menu_action action)
+ {
+diff --git a/menu/menu_agsp.c b/menu/menu_agsp.c
+index 3dc44ea..674bb53 100644
+--- a/menu/menu_agsp.c
++++ b/menu/menu_agsp.c
+@@ -18,6 +18,8 @@
+ 
+ #include <compat/strl.h>
+ #include <string/stdstring.h>
++#include <file/file_path.h>
++#include <lists/dir_list.h>
+ #include <retro_miscellaneous.h>
+ 
+ #include "menu_agsp.h"
+@@ -29,7 +31,13 @@
+ #include "../command.h"
+ #include "../configuration.h"
+ #include "../input/input_driver.h"
++#include "../input/input_remapping.h"
+ #include "../msg_hash.h"
++#include "menu_displaylist.h"
++#include "../runloop.h"
++#include "../verbosity.h"
++#include "../file_path_special.h"
++#include "../playlist.h"
+ 
+ #define AGSP_DIR              "/mnt/sdcard/retroarch"
+ #define AGSP_NET_DIR          AGSP_DIR "/net"
+@@ -1457,3 +1465,380 @@ void agsp_osk_event(input_bits_t *held, input_bits_t *pressed, unsigned ok_btn,
+ 
+    BIT256_CLEAR_ALL_PTR(pressed);
+ }
++
++/* ------------------------------------------------------------------ */
++/* Menu entries that make no sense on the console                      */
++
++static const struct
++{
++   uint16_t list;
++   uint16_t label;
++} agsp_hidden_entries[] = {
++   { DISPLAYLIST_SETTINGS_ALL, MENU_ENUM_LABEL_LATENCY_SETTINGS },
++   { DISPLAYLIST_SETTINGS_ALL, MENU_ENUM_LABEL_DRIVER_SETTINGS },
++   { DISPLAYLIST_SETTINGS_ALL, MENU_ENUM_LABEL_RECORDING_SETTINGS },
++   { DISPLAYLIST_SETTINGS_ALL, MENU_ENUM_LABEL_POWER_MANAGEMENT_SETTINGS },
++   { DISPLAYLIST_SETTINGS_ALL, MENU_ENUM_LABEL_WIFI_SETTINGS },
++   { DISPLAYLIST_SETTINGS_ALL, MENU_ENUM_LABEL_LOGGING_SETTINGS },
++   { DISPLAYLIST_ACCOUNTS_LIST, MENU_ENUM_LABEL_ACCOUNTS_YOUTUBE },
++   { DISPLAYLIST_ACCOUNTS_LIST, MENU_ENUM_LABEL_ACCOUNTS_TWITCH },
++   { DISPLAYLIST_ACCOUNTS_LIST, MENU_ENUM_LABEL_ACCOUNTS_FACEBOOK },
++   { DISPLAYLIST_DRIVER_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_DRIVER },
++   { DISPLAYLIST_DRIVER_SETTINGS_LIST, MENU_ENUM_LABEL_RECORD_DRIVER },
++   { DISPLAYLIST_DRIVER_SETTINGS_LIST, MENU_ENUM_LABEL_CAMERA_DRIVER },
++   { DISPLAYLIST_DRIVER_SETTINGS_LIST, MENU_ENUM_LABEL_LOCATION_DRIVER },
++   { DISPLAYLIST_VIDEO_SYNCHRONIZATION_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_BLACK_FRAME_INSERTION },
++   { DISPLAYLIST_VIDEO_SYNCHRONIZATION_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_HARD_SYNC },
++   { DISPLAYLIST_VIDEO_SYNCHRONIZATION_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_FRAME_DELAY_AUTO },
++   { DISPLAYLIST_VIDEO_SYNCHRONIZATION_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_FRAME_DELAY },
++   { DISPLAYLIST_VIDEO_OUTPUT_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_DRIVER },
++   { DISPLAYLIST_VIDEO_OUTPUT_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_THREADED },
++   { DISPLAYLIST_VIDEO_OUTPUT_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_MONITOR_INDEX },
++   { DISPLAYLIST_VIDEO_OUTPUT_SETTINGS_LIST, MENU_ENUM_LABEL_SCREEN_RESOLUTION },
++   { DISPLAYLIST_VIDEO_OUTPUT_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_FORCE_SRGB_DISABLE },
++   { DISPLAYLIST_VIDEO_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_OUTPUT_SETTINGS },
++   { DISPLAYLIST_VIDEO_SETTINGS_LIST, MENU_ENUM_LABEL_CRT_SWITCHRES_SETTINGS },
++   { DISPLAYLIST_VIDEO_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_GPU_SCREENSHOT },
++   { DISPLAYLIST_VIDEO_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_SHADER_DELAY },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SORT_SAVEFILES_BY_CONTENT_ENABLE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SORT_SAVESTATES_BY_CONTENT_ENABLE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SORT_SCREENSHOTS_BY_CONTENT_ENABLE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SAVEFILES_IN_CONTENT_DIR_ENABLE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SAVESTATES_IN_CONTENT_DIR_ENABLE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SCREENSHOTS_IN_CONTENT_DIR_ENABLE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_BLOCK_SRAM_OVERWRITE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SAVE_FILE_COMPRESSION },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_SAVESTATE_FILE_COMPRESSION },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_REPLAY_AUTO_INDEX },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_REPLAY_MAX_KEEP },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_REPLAY_CHECKPOINT_INTERVAL },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_REPLAY_CHECKPOINT_DESERIALIZE },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_CONTENT_RUNTIME_LOG },
++   { DISPLAYLIST_SAVING_SETTINGS_LIST, MENU_ENUM_LABEL_CONTENT_RUNTIME_LOG_AGGREGATE },
++   { DISPLAYLIST_AUDIO_SETTINGS_LIST, MENU_ENUM_LABEL_AUDIO_MIXER_SETTINGS },
++   { DISPLAYLIST_AUDIO_SETTINGS_LIST, MENU_ENUM_LABEL_AUDIO_DSP_PLUGIN },
++   { DISPLAYLIST_AUDIO_OUTPUT_SETTINGS_LIST, MENU_ENUM_LABEL_AUDIO_DEVICE },
++   { DISPLAYLIST_CORE_SETTINGS_LIST, MENU_ENUM_LABEL_UPDATER_SETTINGS },
++   { DISPLAYLIST_CORE_SETTINGS_LIST, MENU_ENUM_LABEL_CORE_INFO_CACHE_ENABLE },
++   { DISPLAYLIST_CORE_SETTINGS_LIST, MENU_ENUM_LABEL_CHECK_FOR_MISSING_FIRMWARE },
++   { DISPLAYLIST_CORE_SETTINGS_LIST, MENU_ENUM_LABEL_CORE_OPTION_CATEGORY_ENABLE },
++   { DISPLAYLIST_CORE_SETTINGS_LIST, MENU_ENUM_LABEL_DRIVER_SWITCH_ENABLE },
++   { DISPLAYLIST_CORE_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_SHARED_CONTEXT },
++   { DISPLAYLIST_CORE_SETTINGS_LIST, MENU_ENUM_LABEL_DUMMY_ON_CORE_SHUTDOWN },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_AUTO_MOUSE_GRAB },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_QUIT_PRESS_TWICE },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_BIND_TIMEOUT },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_BIND_HOLD },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_AUTODETECT_ENABLE },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_REMAP_BINDS_ENABLE },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_REMAP_SORT_BY_CONTROLLER_ENABLE },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_NOWINKEY_ENABLE },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_INPUT_DRIVER },
++   { DISPLAYLIST_INPUT_SETTINGS_LIST, MENU_ENUM_LABEL_JOYPAD_DRIVER },
++   { DISPLAYLIST_LATENCY_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_HARD_SYNC },
++   { DISPLAYLIST_LATENCY_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_FRAME_DELAY_AUTO },
++   { DISPLAYLIST_LATENCY_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_FRAME_DELAY },
++   { DISPLAYLIST_LATENCY_SETTINGS_LIST, MENU_ENUM_LABEL_GAMEMODE_ENABLE },
++   { DISPLAYLIST_INPUT_HOTKEY_BINDS_LIST, MENU_ENUM_LABEL_INPUT_HOTKEY_DEVICE_MERGE },
++   { DISPLAYLIST_INPUT_HOTKEY_BINDS_LIST, MENU_ENUM_LABEL_INPUT_QUIT_GAMEPAD_COMBO },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_SETTINGS_LIST, MENU_ENUM_LABEL_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_FONT_ENABLE },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_WIDGETS_ENABLE },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_WIDGET_SCALE_AUTO },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_FONT_PATH },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_FRAMECOUNT_SHOW },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_STATISTICS_SHOW },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_MEMORY_SHOW },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_NOTIFICATION_SHOW_AUTOCONFIG },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_NOTIFICATION_SHOW_AUTOCONFIG_FAILS },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_NOTIFICATION_SHOW_REFRESH_RATE },
++   { DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_MEMORY_UPDATE_INTERVAL },
++   { DISPLAYLIST_MENU_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_CONTENT_SHOW_CONTENTLESS_CORES },
++   { DISPLAYLIST_MENU_VIEWS_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_SHOW_QUIT_RETROARCH },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_XMB_THEME },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_XMB_LAYOUT },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_XMB_SWITCH_ICONS },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_XMB_FONT },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_FONT_COLOR_GREEN },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_FONT_COLOR_BLUE },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_OZONE_TRUNCATE_PLAYLIST_NAME },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_OZONE_SORT_AFTER_TRUNCATE_PLAYLIST_NAME },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_TICKER_TYPE },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_TICKER_SMOOTH },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_HORIZONTAL_ANIMATION },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_XMB_ANIMATION_HORIZONTAL_HIGHLIGHT },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_XMB_ANIMATION_OPENING_MAIN_MENU },
++   { DISPLAYLIST_MENU_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_XMB_ANIMATION_MOVE_UP_DOWN },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_VIEWS_SETTINGS },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_PAUSE_NONACTIVE },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_QUIT_ON_CLOSE_CONTENT },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_SHOW_ADVANCED_SETTINGS },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_ENABLE_KIOSK_MODE },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_MOUSE_ENABLE },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_POINTER_ENABLE },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_VIDEO_DISABLE_COMPOSITION },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_DRIVER },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_KIOSK_MODE_PASSWORD },
++   { DISPLAYLIST_USER_INTERFACE_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_SCREENSAVER_ANIMATION_SPEED },
++   { DISPLAYLIST_MENU_SOUNDS_LIST, MENU_ENUM_LABEL_AUDIO_ENABLE_MENU },
++   { DISPLAYLIST_MENU_SOUNDS_LIST, MENU_ENUM_LABEL_MENU_SOUND_BGM },
++   { DISPLAYLIST_NETWORK_SETTINGS_LIST, MENU_ENUM_LABEL_NETPLAY_ALLOW_PAUSING },
++   { DISPLAYLIST_NETWORK_SETTINGS_LIST, MENU_ENUM_LABEL_NETPLAY_REQUIRE_SLAVES },
++   { DISPLAYLIST_USER_SETTINGS_LIST, MENU_ENUM_LABEL_PRIVACY_SETTINGS },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_MANAGER_LIST },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_NETWORK_ON_DEMAND_THUMBNAILS },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_ALLOW_NON_PNG },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_MENU_SINGLECLICK_PLAYLISTS },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_OZONE_TRUNCATE_PLAYLIST_NAME },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_OZONE_SORT_AFTER_TRUNCATE_PLAYLIST_NAME },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_PORTABLE_PATHS },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_SHOW_INLINE_CORE_NAME },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_SHOW_ENTRY_IDX },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_SHOW_SUBLABELS },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_SUBLABEL_RUNTIME_TYPE },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_FUZZY_ARCHIVE_MATCH },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_SCAN_SERIAL_AND_CRC },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_CONTENT_RUNTIME_LOG },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_CONTENT_RUNTIME_LOG_AGGREGATE },
++   { DISPLAYLIST_PLAYLIST_SETTINGS_LIST, MENU_ENUM_LABEL_PLAYLIST_USE_OLD_FORMAT },
++};
++
++/* The only hotkeys that can be assigned from the menu. */
++static const uint8_t agsp_hotkeys[] = {
++   RARCH_ENABLE_HOTKEY,
++   RARCH_MENU_TOGGLE,
++   RARCH_FAST_FORWARD_HOLD_KEY,
++   RARCH_REWIND,
++   RARCH_PAUSE_TOGGLE,
++   RARCH_LOAD_STATE_KEY,
++   RARCH_SAVE_STATE_KEY,
++   RARCH_SCREENSHOT,
++   RARCH_TURBO_FIRE_TOGGLE,
++   RARCH_FPS_TOGGLE,
++   RARCH_OSK
++};
++
++/* The console has ports for four controllers. */
++#define AGSP_NETPLAY_DEVICES 4
++
++bool agsp_list_entry_hidden(unsigned list, unsigned label)
++{
++   size_t i;
++
++   if (list == DISPLAYLIST_INPUT_HOTKEY_BINDS_LIST
++         && label >= MENU_ENUM_LABEL_INPUT_HOTKEY_BIND_BEGIN
++         && label <= MENU_ENUM_LABEL_INPUT_HOTKEY_BIND_END)
++   {
++      unsigned key = input_config_bind_map_get_retro_key(
++            label - MENU_ENUM_LABEL_INPUT_HOTKEY_BIND_BEGIN);
++      for (i = 0; i < ARRAY_SIZE(agsp_hotkeys); i++)
++         if (agsp_hotkeys[i] == key)
++            return false;
++      return true;
++   }
++
++   if (     list  == DISPLAYLIST_NETWORK_SETTINGS_LIST
++         && label >= MENU_ENUM_LABEL_NETPLAY_REQUEST_DEVICE_1 + AGSP_NETPLAY_DEVICES
++         && label <= MENU_ENUM_LABEL_NETPLAY_REQUEST_DEVICE_LAST)
++      return true;
++
++   for (i = 0; i < ARRAY_SIZE(agsp_hidden_entries); i++)
++      if (     agsp_hidden_entries[i].list  == list
++            && agsp_hidden_entries[i].label == label)
++         return true;
++
++   return false;
++}
++
++/* ------------------------------------------------------------------ */
++/* Icon picker for a playlist                                          */
++
++static const char *const agsp_icon_systems[] = {
++   "Atari - 2600",
++   "Atari - 5200",
++   "Atari - 7800",
++   "Atari - 8-bit Family",
++   "Atari - Lynx",
++   "Coleco - ColecoVision",
++   "Commodore - 64",
++   "Commodore - PET",
++   "Fairchild - Channel F",
++   "FBNeo - Arcade Games",
++   "MAME 2003",
++   "MAME 2015",
++   "Mattel - Intellivision",
++   "Microsoft - MSX",
++   "Microsoft - MSX2",
++   "Microsoft - Xbox",
++   "NEC - PC Engine - TurboGrafx 16",
++   "NEC - PC Engine CD - TurboGrafx-CD",
++   "NEC - PC Engine SuperGrafx",
++   "Nintendo - Family Computer Disk System",
++   "Nintendo - Game Boy Advance",
++   "Nintendo - Game Boy Color",
++   "Nintendo - Game Boy",
++   "Nintendo - Nintendo 64",
++   "Nintendo - Nintendo Entertainment System",
++   "Nintendo - Satellaview",
++   "Nintendo - Sufami Turbo",
++   "Nintendo - Super Nintendo Entertainment System",
++   "Sega - 32X",
++   "Sega - Game Gear",
++   "Sega - Master System - Mark III",
++   "Sega - Mega Drive - Genesis",
++   "Sega - Mega-CD - Sega CD",
++   "Sega - PICO",
++   "Sega - SG-1000",
++   "Sharp - X68000",
++   "Sinclair - ZX Spectrum",
++   "SNK - Neo Geo Pocket Color",
++   "SNK - Neo Geo Pocket",
++   "SNK - Neo Geo",
++   "Sony - PlayStation 2",
++   "Sony - PlayStation",
++};
++
++static void agsp_check_entry(file_list_t *list, size_t idx, size_t *selection)
++{
++   menu_file_list_cbs_t *cbs = (menu_file_list_cbs_t*)list->list[idx].actiondata;
++   if (cbs)
++      cbs->checked = true;
++   *selection      = idx;
++}
++
++/* The icon picked for the current playlist, or for the one that the
++ * manual scan is going to create. "" = automatic. */
++static void agsp_playlist_icon_current(char *s, size_t len)
++{
++   *s = '\0';
++   if (playlist_scan_icon_menu)
++      strlcpy(s, playlist_scan_icon, len);
++   else
++   {
++      playlist_t *playlist = playlist_get_cached();
++      const char *path     = playlist ? playlist_get_conf_path(playlist) : NULL;
++      if (path)
++         playlist_get_icon_override(path_basename(path), s, len);
++   }
++}
++
++size_t agsp_playlist_icon_get(char *s, size_t len)
++{
++   char current[256];
++   agsp_playlist_icon_current(current, sizeof(current));
++   return strlcpy(s, *current ? current : "Automatic", len);
++}
++
++unsigned agsp_playlist_icon_list(file_list_t *list, size_t *selection)
++{
++   size_t i, j;
++   char current[256];
++   char dir[DIR_MAX_LENGTH];
++   unsigned count            = 0;
++   struct string_list *files = NULL;
++
++   agsp_playlist_icon_current(current, sizeof(current));
++
++   if (menu_entries_append(list, "Automatic (default)", "",
++            MENU_ENUM_LABEL_NO_ITEMS,
++            MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_ICON, 0, 0, NULL))
++      count++;
++   if (!*current && count)
++      agsp_check_entry(list, 0, selection);
++
++   fill_pathname_application_special(dir, sizeof(dir),
++         APPLICATION_SPECIAL_DIRECTORY_ASSETS_XMB_ICONS);
++   if (!(files = dir_list_new(dir, "png", false, true, false, false)))
++      return count;
++   dir_list_sort(files, true);
++
++   for (i = 0; i < files->size; i++)
++   {
++      char name[256];
++      const char *file = path_basename(files->elems[i].data);
++
++      if (string_ends_with(file, "-content.png"))
++         continue;
++      fill_pathname(name, file, "", sizeof(name));
++
++      for (j = 0; j < ARRAY_SIZE(agsp_icon_systems); j++)
++      {
++         char content_icon[PATH_MAX_LENGTH];
++
++         if (!string_is_equal(name, agsp_icon_systems[j]))
++            continue;
++
++         /* A playlist needs both its own icon and one for its games. */
++         fill_pathname_join_special(content_icon, dir, name, sizeof(content_icon));
++         strlcat(content_icon, "-content.png", sizeof(content_icon));
++
++         if (     path_is_valid(content_icon)
++               && menu_entries_append(list, name, "",
++                  MENU_ENUM_LABEL_NO_ITEMS,
++                  MENU_SETTING_DROPDOWN_ITEM_PLAYLIST_ICON, 0, 0, NULL))
++         {
++            if (string_is_equal(name, current))
++               agsp_check_entry(list, count, selection);
++            count++;
++         }
++         break;
++      }
++   }
++
++   dir_list_free(files);
++   return count;
++}
++
++void agsp_playlist_icon_set(const char *icon)
++{
++   if (playlist_scan_icon_menu)
++   {
++      playlist_scan_icon_pending = true;
++      strlcpy(playlist_scan_icon, icon, sizeof(playlist_scan_icon));
++   }
++   else
++   {
++      struct menu_state *menu_st;
++      playlist_t *playlist = playlist_get_cached();
++      const char *path     = playlist ? playlist_get_conf_path(playlist) : NULL;
++
++      if (!path)
++         return;
++      playlist_set_icon_override(path_basename(path), icon);
++
++      menu_st = menu_state_get_ptr();
++      if (menu_st->driver_ctx && menu_st->driver_ctx->environ_cb)
++         menu_st->driver_ctx->environ_cb(MENU_ENVIRON_RESET_HORIZONTAL_LIST,
++               NULL, menu_st->userdata);
++   }
++}
++
++/* ------------------------------------------------------------------ */
++
++void agsp_rumble_test(void)
++{
++   unsigned i, port;
++   settings_t *settings = config_get_ptr();
++
++   for (i = 0; i < 2; i++)
++   {
++      enum retro_rumble_effect effect = i ? RETRO_RUMBLE_WEAK : RETRO_RUMBLE_STRONG;
++
++      for (port = 0; port < MAX_USERS; port++)
++      {
++         unsigned joy = settings->uints.input_joypad_index[port];
++         bool ok      = input_driver_set_rumble(port, joy, effect, 0xffff);
++         RARCH_LOG("[RumbleTest] player %u (joypad %u) %s motor on: %s\n",
++               port + 1, joy, i ? "weak" : "strong", ok ? "ok" : "not supported");
++      }
++      usleep(1000000);
++      for (port = 0; port < MAX_USERS; port++)
++         input_driver_set_rumble(port,
++               settings->uints.input_joypad_index[port], effect, 0);
++      usleep(300000);
++   }
++
++   runloop_msg_queue_push("Rumble test finished.",
++         STRLEN_CONST("Rumble test finished."), 1, 100, true, NULL,
++         MESSAGE_QUEUE_ICON_DEFAULT, MESSAGE_QUEUE_CATEGORY_INFO);
++}
+diff --git a/menu/menu_agsp.h b/menu/menu_agsp.h
+index 3627e91..7eda792 100644
+--- a/menu/menu_agsp.h
++++ b/menu/menu_agsp.h
+@@ -19,6 +19,7 @@
+ #include "../configuration.h"
+ #include "../setting_list.h"
+ #include "../input/input_types.h"
++#include <lists/file_list.h>
+ 
+ RETRO_BEGIN_DECLS
+ 
+@@ -173,6 +174,22 @@ void agsp_osk_event(input_bits_t *held, input_bits_t *pressed, unsigned ok_btn,
+ /* help line, with the button names of the controller in use */
+ void agsp_osk_hint(char *s, size_t len);
+ 
++/* True if a settings list entry is left out on the console. */
++bool agsp_list_entry_hidden(unsigned list, unsigned label);
++
++/* Playlist icon picker; it works on the current playlist or, while
++ * playlist_scan_icon_menu is set, on the one that a manual scan will create. */
++unsigned agsp_playlist_icon_list(file_list_t *list, size_t *selection);
++size_t agsp_playlist_icon_get(char *s, size_t len);
++/* "" = automatic */
++void agsp_playlist_icon_set(const char *icon);
++
++/* Runs both motors of every controller for a second each. */
++void agsp_rumble_test(void);
++
++/* in xmb.c: current thumbnail on the whole screen */
++void xmb_view_current_thumbnail(void);
++
+ RETRO_END_DECLS
+ 
+ #endif
+diff --git a/menu/menu_displaylist.c b/menu/menu_displaylist.c
+index ecfc043..d3f92cb 100644
+--- a/menu/menu_displaylist.c
++++ b/menu/menu_displaylist.c
+@@ -34,6 +34,7 @@
+ #ifdef HAVE_CONFIG_H
+ #include "../config.h"
+ #endif
++#include "menu_agsp.h"
+ 
+ #ifdef HAVE_LIBRETRODB
+ #include "../database_info.h"
+@@ -4998,6 +4999,14 @@ static bool menu_displaylist_parse_playlist_manager_settings(
+          MENU_ENUM_LABEL_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE,
+          MENU_SETTING_PLAYLIST_MANAGER_LABEL_DISPLAY_MODE, 0, 0, NULL);
+ 
++   /* Icon of this playlist's tab */
++   playlist_scan_icon_menu = false;
++   menu_entries_append(list,
++         msg_hash_to_str(MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_ICON),
++         msg_hash_to_str(MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON),
++         MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON,
++         MENU_SETTING_PLAYLIST_MANAGER_ICON, 0, 0, NULL);
++
+    /* Thumbnail modes */
+    right_thumbnail_label_value = MENU_ENUM_LABEL_VALUE_THUMBNAILS;
+    left_thumbnail_label_value  = MENU_ENUM_LABEL_VALUE_LEFT_THUMBNAILS;
+@@ -6775,6 +6784,15 @@ static unsigned menu_displaylist_parse_manual_content_scan_list(
+          false) == 0)
+       count++;
+ 
++   /* Icon of the playlist that the scan creates */
++   playlist_scan_icon_menu = true;
++   if (menu_entries_append(info_list,
++         msg_hash_to_str(MENU_ENUM_LABEL_VALUE_PLAYLIST_MANAGER_ICON),
++         msg_hash_to_str(MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON),
++         MENU_ENUM_LABEL_PLAYLIST_MANAGER_ICON,
++         MENU_SETTING_PLAYLIST_MANAGER_ICON, 0, 0, NULL))
++      count++;
++
+    /* Start scan */
+    if (menu_entries_append(info_list,
+          msg_hash_to_str(MENU_ENUM_LABEL_VALUE_MANUAL_CONTENT_SCAN_START),
+@@ -7147,6 +7165,11 @@ static unsigned menu_displaylist_netplay_refresh_rooms(file_list_t *list)
+ }
+ #endif
+ 
++/* Entries that the console does not offer are skipped in this function. */
++#undef MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM
++#define MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list, label, parse_type, add_empty_entry) \
++   (agsp_list_entry_hidden(type, label) ? -1 : menu_displaylist_parse_settings_enum(list, parse_type, add_empty_entry, menu_setting_find_enum(label), label, true, settings->bools.menu_show_advanced_settings))
++
+ unsigned menu_displaylist_build_list(
+       file_list_t *list,
+       settings_t *settings,
+@@ -7478,6 +7501,10 @@ unsigned menu_displaylist_build_list(
+                      MENU_ENUM_LABEL_INPUT_RUMBLE_GAIN,
+                      PARSE_ONLY_UINT, false) == 0)
+                count++;
++            if (MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list,
++                     MENU_ENUM_LABEL_RUMBLE_TEST,
++                     PARSE_ACTION, false) == 0)
++               count++;
+          }
+          break;
+       case DISPLAYLIST_INPUT_RETROPAD_BINDS_LIST:
+@@ -8043,6 +8070,10 @@ unsigned menu_displaylist_build_list(
+                      MENU_ENUM_LABEL_VIDEO_OUTPUT_SETTINGS,
+                      PARSE_ACTION, false) == 0)
+                count++;
++            if (MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list,
++                     MENU_ENUM_LABEL_VIDEO_THREADED,
++                     PARSE_ONLY_BOOL, false) == 0)
++               count++;
+             if (MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list,
+                      MENU_ENUM_LABEL_VIDEO_SCALING_SETTINGS,
+                      PARSE_ACTION, false) == 0)
+@@ -8143,6 +8174,14 @@ unsigned menu_displaylist_build_list(
+                      MENU_ENUM_LABEL_VIDEO_USE_METAL_ARG_BUFFERS,
+                      PARSE_ONLY_BOOL, false) == 0)
+                      count++;
++            if (MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list,
++                     MENU_ENUM_LABEL_LIGHT_MODE,
++                     PARSE_ONLY_UINT, false) == 0)
++               count++;
++            if (MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list,
++                     MENU_ENUM_LABEL_GPU_BOOST,
++                     PARSE_ONLY_UINT, false) == 0)
++               count++;
+          }
+          break;
+       case DISPLAYLIST_OPTIONS_REMAPPINGS:
+@@ -8271,6 +8310,9 @@ unsigned menu_displaylist_build_list(
+                {MENU_ENUM_LABEL_INPUT_HOTKEY_BINDS,                    PARSE_ACTION,     true},
+                {MENU_ENUM_LABEL_INPUT_MENU_SETTINGS,                   PARSE_ACTION,     true},
+                {MENU_ENUM_LABEL_INPUT_HAPTIC_FEEDBACK_SETTINGS,        PARSE_ACTION,     true},
++               {MENU_ENUM_LABEL_BT_PAIR,                               PARSE_ONLY_UINT,  true},
++               {MENU_ENUM_LABEL_BT_FORGET,                             PARSE_ONLY_UINT,  true},
++               {MENU_ENUM_LABEL_BT_OFF,                                PARSE_ONLY_UINT,  true},
+                {MENU_ENUM_LABEL_INPUT_MAX_USERS,                       PARSE_ONLY_UINT,  true},
+                {MENU_ENUM_LABEL_INPUT_AUTO_MOUSE_GRAB,                 PARSE_ONLY_BOOL,  true},
+                {MENU_ENUM_LABEL_INPUT_AUTO_GAME_FOCUS,                 PARSE_ONLY_UINT,  true},
+@@ -8793,6 +8835,10 @@ unsigned menu_displaylist_build_list(
+             }
+          }
+          break;
++      case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_ICON:
++         menu_entries_clear(list);
++         count = agsp_playlist_icon_list(list, &menu_st->selection_ptr);
++         break;
+       case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LABEL_DISPLAY_MODE:
+          menu_entries_clear(list);
+          {
+@@ -9762,6 +9808,7 @@ unsigned menu_displaylist_build_list(
+       case DISPLAYLIST_OPTIONS_DISK:
+          count = menu_displaylist_parse_disk_options(list);
+          break;
++#ifdef HAVE_MIDI
+       case DISPLAYLIST_MIDI_SETTINGS_LIST:
+          {
+             static const menu_displaylist_build_info_t build_list[] = {
+@@ -9779,6 +9826,7 @@ unsigned menu_displaylist_build_list(
+             }
+          }
+          break;
++#endif
+       case DISPLAYLIST_VIDEO_WINDOWED_MODE_SETTINGS_LIST:
+          {
+ #if (defined(_WIN32) && !defined(_XBOX) && !defined(__WINRT__)) ||  \
+@@ -10821,6 +10869,11 @@ unsigned menu_displaylist_build_list(
+                         false) == 0)
+                   count++;
+             }
++
++            /* What can be shown is chosen in the same list. */
++            count += menu_displaylist_build_list(list, settings,
++                  DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST,
++                  include_everything);
+          }
+          break;
+       case DISPLAYLIST_ONSCREEN_NOTIFICATIONS_VIEWS_SETTINGS_LIST:
+@@ -11148,7 +11201,9 @@ unsigned menu_displaylist_build_list(
+                {MENU_ENUM_LABEL_WIFI_SETTINGS,               PARSE_ACTION, true},
+                {MENU_ENUM_LABEL_NETWORK_SETTINGS,            PARSE_ACTION, true},
+                {MENU_ENUM_LABEL_NETPLAY_LAN_SCAN_SETTINGS,   PARSE_ACTION, true},
++               {MENU_ENUM_LABEL_NETCFG_SETTINGS,             PARSE_ACTION, true},
+ #endif
++               {MENU_ENUM_LABEL_DATETIME_SETTINGS,           PARSE_ACTION, true},
+ #ifdef HAVE_CHEEVOS
+                {MENU_ENUM_LABEL_RETRO_ACHIEVEMENTS_SETTINGS, PARSE_ACTION},
+ #endif
+@@ -11328,6 +11383,50 @@ unsigned menu_displaylist_build_list(
+             }
+          }
+          break;
++      case DISPLAYLIST_NETCFG_SETTINGS_LIST:
++         {
++            static const menu_displaylist_build_info_t build_list[] = {
++               {MENU_ENUM_LABEL_WIFI_SETTINGS,         PARSE_ACTION},
++               {MENU_ENUM_LABEL_NETCFG_CONNTYPE,       PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_NETCFG_STATUS,         PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_NETCFG_MODE,           PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_NETCFG_IP,             PARSE_ONLY_STRING},
++               {MENU_ENUM_LABEL_NETCFG_MASK,           PARSE_ONLY_STRING},
++               {MENU_ENUM_LABEL_NETCFG_GW,             PARSE_ONLY_STRING},
++               {MENU_ENUM_LABEL_NETCFG_DNS,            PARSE_ONLY_STRING},
++               {MENU_ENUM_LABEL_NETCFG_FTP,            PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_NETCFG_APPLY,          PARSE_ONLY_UINT},
++            };
++
++            for (i = 0; i < ARRAY_SIZE(build_list); i++)
++            {
++               if (MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list,
++                        build_list[i].enum_idx,  build_list[i].parse_type,
++                        false) == 0)
++                  count++;
++            }
++         }
++         break;
++      case DISPLAYLIST_DATETIME_SETTINGS_LIST:
++         {
++            static const menu_displaylist_build_info_t build_list[] = {
++               {MENU_ENUM_LABEL_DT_YEAR,               PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_DT_HOUR,               PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_DT_CLOCKFMT,           PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_DT_TZ,                 PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_DT_AUTOSYNC,           PARSE_ONLY_UINT},
++               {MENU_ENUM_LABEL_DT_SYNCNOW,            PARSE_ONLY_UINT},
++            };
++
++            for (i = 0; i < ARRAY_SIZE(build_list); i++)
++            {
++               if (MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list,
++                        build_list[i].enum_idx,  build_list[i].parse_type,
++                        false) == 0)
++                  count++;
++            }
++         }
++         break;
+       case DISPLAYLIST_UPDATER_SETTINGS_LIST:
+          {
+             static const menu_displaylist_build_info_t build_list[] = {
+@@ -11810,6 +11909,7 @@ unsigned menu_displaylist_build_list(
+                {MENU_ENUM_LABEL_XMB_RIBBON_ENABLE,                            PARSE_ONLY_UINT,   true},
+                {MENU_ENUM_LABEL_XMB_THEME,                                    PARSE_ONLY_UINT,   true},
+                {MENU_ENUM_LABEL_XMB_MENU_COLOR_THEME,                         PARSE_ONLY_UINT,   true},
++               {MENU_ENUM_LABEL_MENU_FONT_COLOR_RED,                          PARSE_ONLY_UINT,   true},
+                {MENU_ENUM_LABEL_XMB_ALPHA_FACTOR,                             PARSE_ONLY_UINT,   true},
+                {MENU_ENUM_LABEL_MENU_WALLPAPER_OPACITY,                       PARSE_ONLY_FLOAT,  true},
+                {MENU_ENUM_LABEL_MENU_WALLPAPER,                               PARSE_ONLY_PATH ,  true},
+@@ -11873,7 +11973,6 @@ unsigned menu_displaylist_build_list(
+                {MENU_ENUM_LABEL_OZONE_FONT_SCALE_FACTOR_SUBLABEL,             PARSE_ONLY_FLOAT,  false},
+                {MENU_ENUM_LABEL_OZONE_FONT_SCALE_FACTOR_TIME,                 PARSE_ONLY_FLOAT,  false},
+                {MENU_ENUM_LABEL_OZONE_FONT_SCALE_FACTOR_FOOTER,               PARSE_ONLY_FLOAT,  false},
+-               {MENU_ENUM_LABEL_MENU_FONT_COLOR_RED,                          PARSE_ONLY_UINT,   true},
+                {MENU_ENUM_LABEL_MENU_FONT_COLOR_GREEN,                        PARSE_ONLY_UINT,   true},
+                {MENU_ENUM_LABEL_MENU_FONT_COLOR_BLUE,                         PARSE_ONLY_UINT,   true},
+                {MENU_ENUM_LABEL_MENU_XMB_SHOW_TITLE_HEADER,                   PARSE_ONLY_BOOL,   true},
+@@ -12055,6 +12154,9 @@ unsigned menu_displaylist_build_list(
+    return count;
+ }
+ 
++#undef MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM
++#define MENU_DISPLAYLIST_PARSE_SETTINGS_ENUM(list, label, parse_type, add_empty_entry) menu_displaylist_parse_settings_enum(list, parse_type, add_empty_entry, menu_setting_find_enum(label), label, true, settings->bools.menu_show_advanced_settings)
++
+ /* Returns true if selection pointer should be reset
+  * to zero when viewing specified history playlist */
+ static bool history_needs_navigation_clear(
+@@ -14625,6 +14727,8 @@ bool menu_displaylist_ctl(enum menu_displaylist_ctl_state type,
+                                | MD_FLAG_NEED_PUSH;
+             break;
+ #endif
++         case DISPLAYLIST_NETCFG_SETTINGS_LIST:
++         case DISPLAYLIST_DATETIME_SETTINGS_LIST:
+          case DISPLAYLIST_SAVING_SETTINGS_LIST:
+          case DISPLAYLIST_CLOUD_SYNC_SETTINGS_LIST:
+          case DISPLAYLIST_DRIVER_SETTINGS_LIST:
+@@ -14661,7 +14765,9 @@ bool menu_displaylist_ctl(enum menu_displaylist_ctl_state type,
+ #ifdef HAVE_LAKKA_SWITCH
+          case DISPLAYLIST_LAKKA_SWITCH_OPTIONS_LIST:
+ #endif
++#ifdef HAVE_MIDI
+          case DISPLAYLIST_MIDI_SETTINGS_LIST:
++#endif
+          case DISPLAYLIST_CRT_SWITCHRES_SETTINGS_LIST:
+          case DISPLAYLIST_VIDEO_FULLSCREEN_MODE_SETTINGS_LIST:
+          case DISPLAYLIST_VIDEO_WINDOWED_MODE_SETTINGS_LIST:
+@@ -14689,6 +14795,7 @@ bool menu_displaylist_ctl(enum menu_displaylist_ctl_state type,
+          case DISPLAYLIST_DROPDOWN_LIST_RESOLUTION:
+          case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_DEFAULT_CORE:
+          case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LABEL_DISPLAY_MODE:
++         case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_ICON:
+          case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE:
+          case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE:
+          case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_SORT_MODE:
+@@ -14768,6 +14875,7 @@ bool menu_displaylist_ctl(enum menu_displaylist_ctl_state type,
+                   case DISPLAYLIST_DROPDOWN_LIST_RESOLUTION:
+                   case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_DEFAULT_CORE:
+                   case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LABEL_DISPLAY_MODE:
++                  case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_ICON:
+                   case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_RIGHT_THUMBNAIL_MODE:
+                   case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_LEFT_THUMBNAIL_MODE:
+                   case DISPLAYLIST_DROPDOWN_LIST_PLAYLIST_SORT_MODE:
+diff --git a/menu/menu_displaylist.h b/menu/menu_displaylist.h
+index a739220..cd89a07 100644
+--- a/menu/menu_displaylist.h
++++ b/menu/menu_displaylist.h
+@@ -252,7 +252,9 @@ enum menu_displaylist_ctl_state
+    DISPLAYLIST_USER_SETTINGS_LIST,
+    DISPLAYLIST_DIRECTORY_SETTINGS_LIST,
+    DISPLAYLIST_PRIVACY_SETTINGS_LIST,
++#ifdef HAVE_MIDI
+    DISPLAYLIST_MIDI_SETTINGS_LIST,
++#endif
+    DISPLAYLIST_RECORDING_SETTINGS_LIST,
+    DISPLAYLIST_PLAYLIST_SETTINGS_LIST,
+    DISPLAYLIST_PLAYLIST_MANAGER_LIST,
+diff --git a/menu/menu_setting.c b/menu/menu_setting.c
+index 52d000d..a543549 100644
+--- a/menu/menu_setting.c
++++ b/menu/menu_setting.c
+@@ -13723,37 +13723,6 @@ static bool setting_append_list(
+                MENU_SETTINGS_LIST_CURRENT_ADD_CMD(list, list_info, CMD_EVENT_REINIT);
+             }
+ 
+-            CONFIG_UINT(
+-                  list, list_info,
+-                  (unsigned*)&agsp_st.light_mode,
+-                  MENU_ENUM_LABEL_LIGHT_MODE,
+-                  MENU_ENUM_LABEL_VALUE_LIGHT_MODE,
+-                  0,
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
+-            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
+-            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_light_mode;
+-            menu_settings_list_current_add_range(list, list_info, 0, 2, 1, true, true);
+-
+-            CONFIG_UINT(
+-                  list, list_info,
+-                  (unsigned*)&agsp_st.gpu_boost,
+-                  MENU_ENUM_LABEL_GPU_BOOST,
+-                  MENU_ENUM_LABEL_VALUE_GPU_BOOST,
+-                  0,
+-                  &group_info,
+-                  &subgroup_info,
+-                  parent_group,
+-                  general_write_handler,
+-                  general_read_handler);
+-            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
+-            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
+-            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_on_off;
+-            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
+ 
+ #ifdef HAVE_ODROIDGO2
+             CONFIG_BOOL(
+@@ -13891,6 +13860,39 @@ static bool setting_append_list(
+                   &subgroup_info,
+                   parent_group);
+ 
++            /* Console LED and GPU clock */
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.light_mode,
++                  MENU_ENUM_LABEL_LIGHT_MODE,
++                  MENU_ENUM_LABEL_VALUE_LIGHT_MODE,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_light_mode;
++            menu_settings_list_current_add_range(list, list_info, 0, 2, 1, true, true);
++
++            CONFIG_UINT(
++                  list, list_info,
++                  (unsigned*)&agsp_st.gpu_boost,
++                  MENU_ENUM_LABEL_GPU_BOOST,
++                  MENU_ENUM_LABEL_VALUE_GPU_BOOST,
++                  0,
++                  &group_info,
++                  &subgroup_info,
++                  parent_group,
++                  general_write_handler,
++                  general_read_handler);
++            (*list)[list_info->index - 1].ui_type       = ST_UI_TYPE_UINT_COMBOBOX;
++            (*list)[list_info->index - 1].action_ok     = &setting_action_ok_uint;
++            (*list)[list_info->index - 1].get_string_representation = &agsp_repr_on_off;
++            menu_settings_list_current_add_range(list, list_info, 0, 1, 1, true, true);
++
+             if (frontend_driver_can_set_screen_brightness())
+             {
+                CONFIG_UINT(
+diff --git a/playlist.c b/playlist.c
+index df2ec8d..8fff3e2 100644
+--- a/playlist.c
++++ b/playlist.c
+@@ -2422,6 +2422,7 @@ static bool JSONBoolHandler(void *context, bool value)
+    return true;
+ }
+ 
++bool playlist_scan_icon_menu      = false;
+ bool playlist_scan_icon_pending   = false;
+ char playlist_scan_icon[256]      = {0};
+ 
+diff --git a/playlist.h b/playlist.h
+index 8e65bfc..7982071 100644
+--- a/playlist.h
++++ b/playlist.h
+@@ -436,6 +436,8 @@ bool playlist_get_icon_override(const char *name, char *s, size_t len);
+ void playlist_set_icon_override(const char *name, const char *icon);
+ 
+ /* icon chosen in the manual scan menu, applied when the scan starts */
++/* the icon entry was last shown in the scan menu, not in a playlist's settings */
++extern bool playlist_scan_icon_menu;
+ extern bool playlist_scan_icon_pending;
+ extern char playlist_scan_icon[256];
+ 

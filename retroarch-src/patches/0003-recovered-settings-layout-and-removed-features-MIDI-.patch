@@ -1,7 +1,7 @@
 From 8e9d306a53b6bfcef62e5d054c204d8cd56c6df5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 29 Dec 2026 22:49:45 -0500
-Subject: [PATCH 3/6] recovered settings layout and removed features (MIDI,
+Subject: [PATCH 3/7] recovered settings layout and removed features (MIDI,
  rotation, sensors, refresh-rate switching)
 
 ---

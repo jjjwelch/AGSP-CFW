@@ -1,7 +1,7 @@
 From d9c6b7bad1f7c9b61af1aac61dfb89461fad2e37 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 00:03:36 -0500
-Subject: [PATCH 6/6] Console menu module: settings, editors, keyboard, live
+Subject: [PATCH 6/7] Console menu module: settings, editors, keyboard, live
  preview
 
 ---
