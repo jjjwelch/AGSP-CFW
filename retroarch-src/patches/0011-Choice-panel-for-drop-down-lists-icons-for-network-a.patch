@@ -1,0 +1,289 @@
+From 68a19a68c692572ac64e72f75d7e33a9c0f229cb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 20:35:07 -0500
+Subject: [PATCH 11/11] Choice panel for drop-down lists, icons for network and
+ date
+
+---
+ input/input_driver.c |   2 +-
+ menu/drivers/xmb.c   | 198 ++++++++++++++++++++++++-------------------
+ 2 files changed, 114 insertions(+), 86 deletions(-)
+
+diff --git a/input/input_driver.c b/input/input_driver.c
+index 8e8bce0..30fa7f6 100644
+--- a/input/input_driver.c
++++ b/input/input_driver.c
+@@ -6782,7 +6782,7 @@ static enum input_menu_ok_buttons input_menu_ok_buttons(
+       "Xbox 360 Controller (xpad)"
+    };
+    unsigned i;
+-   const char *config = input_driver_st.input_device_info[joy_idx].display_name;
++   const char *config = input_driver_st.input_device_info[joy_idx].name;
+    const char *name   = (joypad && joypad->name) ? joypad->name(joy_idx) : NULL;
+ 
+    for (i = 0; i < ARRAY_SIZE(swapped); i++)
+diff --git a/menu/drivers/xmb.c b/menu/drivers/xmb.c
+index 44a44b3..734c5c9 100644
+--- a/menu/drivers/xmb.c
++++ b/menu/drivers/xmb.c
+@@ -3604,6 +3604,8 @@ static uintptr_t xmb_icon_get_id(xmb_handle_t *xmb,
+ {
+    switch (enum_idx)
+    {
++      case MENU_ENUM_LABEL_DATETIME_SETTINGS:
++         return xmb->textures.list[XMB_TEXTURE_CLOCK];
+       case MENU_ENUM_LABEL_QUICK_MENU_SHOW_OPTIONS:
+          return xmb->textures.list[XMB_TEXTURE_CORE_OPTIONS];
+       case MENU_ENUM_LABEL_CORE_OPTION_OVERRIDE_LIST:
+@@ -4059,6 +4061,9 @@ static uintptr_t xmb_icon_get_id(xmb_handle_t *xmb,
+       case MENU_ENUM_LABEL_NETWORK_INFORMATION:
+       case MENU_ENUM_LABEL_NETWORK_SETTINGS:
+       case MENU_ENUM_LABEL_SETTINGS_SHOW_NETWORK:
++      case MENU_ENUM_LABEL_NETCFG_SETTINGS:
++      case MENU_ENUM_LABEL_NETCFG_STATUS:
++      case MENU_ENUM_LABEL_NETCFG_CONNTYPE:
+       case MENU_ENUM_LABEL_WIFI_SETTINGS:
+       case MENU_ENUM_LABEL_NETWORK_INFO_ENTRY:
+       case MENU_ENUM_LABEL_NETWORK_HOSTING_SETTINGS:
+@@ -4987,6 +4992,83 @@ end:
+ }
+ 
+ 
++/* AGSP: the choices of a setting (and the list of cores) are shown in a panel
++ * on the right side of the screen */
++static bool xmb_is_choice_list(file_list_t *list)
++{
++   unsigned type;
++   if (!list || !list->size)
++      return false;
++   type = list->list[0].type;
++   return type == FILE_TYPE_CORE
++         || (  type >= MENU_SETTING_DROPDOWN_ITEM
++            && type <= MENU_SETTING_DROPDOWN_SETTING_UINT_ITEM_SPECIAL);
++}
++
++static void xmb_draw_choice_panel(xmb_handle_t *xmb,
++      gfx_display_t *p_disp, void *userdata, settings_t *settings,
++      file_list_t *list, size_t current, bool shadows_enable,
++      unsigned video_width, unsigned video_height,
++      unsigned width, unsigned height)
++{
++   size_t i;
++   float accent[3], color[16], bar_color[16];
++   float alpha = xmb->alpha;
++   float x     = width * 0.65f;
++   float w     = width * 0.35f;
++   float row_h = xmb->font_size * 1.9f;
++
++   xmb_get_accent_color(accent);
++   xmb_mix_color(color, accent, 1.0f, 0.0f, alpha * 0.55f);
++   gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++         (int)x, 0, (unsigned)w, height, width, height, color, NULL);
++   xmb_mix_color(color, accent, 0.35f, 0.65f, alpha * 0.6f);
++   gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++         (int)x, 0, 2, height, width, height, color, NULL);
++   agsp_set_color(bar_color, 1.0f, 1.0f, 1.0f, alpha * 0.28f);
++
++   for (i = 0; i < list->size; i++)
++   {
++      menu_entry_t entry;
++      char text[40];
++      const char *label;
++      /* The selected line stays in the middle */
++      float y = height * 0.5f + ((float)i - (float)current) * row_h;
++
++      if (y < -row_h || y > height + row_h)
++         continue;
++
++      MENU_ENTRY_INITIALIZE(entry);
++      entry.flags |= MENU_ENTRY_FLAG_PATH_ENABLED | MENU_ENTRY_FLAG_RICH_LABEL_ENABLED;
++      menu_entry_get(&entry, 0, i, list, true);
++
++      if (!string_is_empty(entry.rich_label))
++         label = entry.rich_label;
++      else if (entry.type == FILE_TYPE_CORE)
++         label = path_basename(entry.path);
++      else
++         label = entry.path;
++
++      if (strlen(label) > sizeof(text))
++      {
++         strlcpy(text, label, sizeof(text) - 2);
++         strlcat(text, "...", sizeof(text));
++         label = text;
++      }
++
++      if (i == current)
++         gfx_display_draw_quad(p_disp, userdata, video_width, video_height,
++               (int)(x + 4.0f), (int)(y - row_h * 0.5f),
++               (unsigned)(w - 4.0f), (unsigned)row_h,
++               width, height, bar_color, NULL);
++
++      xmb_draw_text(shadows_enable, xmb, settings, label,
++            x + w * 0.12f, y + xmb->font_size * 0.35f,
++            1, (i == current) ? 1.0f : 0.75f, TEXT_ALIGN_LEFT,
++            width, height, xmb->font);
++   }
++}
++
+ static int xmb_draw_item(
+       struct menu_state *menu_st,
+       void *userdata,
+@@ -5016,7 +5098,6 @@ static int xmb_draw_item(
+    const char *ticker_str              = NULL;
+    unsigned entry_type                 = 0;
+    const float half_size               = xmb->icon_size / 2.0f;
+-   uintptr_t texture_switch            = 0;
+    bool draw_text_value                = false;
+    int extra_margins_setting_left      = 0;
+    unsigned ticker_limit               = ((xmb->use_ps3_layout) ? 38 : 35) * xmb_scale_mod[0];
+@@ -5028,7 +5109,6 @@ static int xmb_draw_item(
+    unsigned thumbnail_scale_factor     = settings->uints.menu_xmb_thumbnail_scale_factor;
+    bool vertical_thumbnails            = settings->bools.menu_xmb_vertical_thumbnails;
+    bool show_sublabels                 = settings->bools.menu_show_sublabels;
+-   bool show_switch_icons              = settings->bools.menu_xmb_switch_icons;
+    unsigned show_history_icons         = settings->uints.playlist_show_history_icons;
+    unsigned vertical_fade_factor       = settings->uints.menu_xmb_vertical_fade_factor;
+    bool show_icon_thumbnail            = false;
+@@ -5090,63 +5170,37 @@ static int xmb_draw_item(
+          strlcpy(entry.path, entry_path, sizeof(entry.path));
+    }
+ 
+-   /* Only show switch icons with bool type options */
+-   if (show_switch_icons && entry.setting_type == ST_BOOL)
++   if (!string_is_empty(entry.value))
+    {
+-      if (     string_is_equal(entry.value, msg_hash_to_str(MENU_ENUM_LABEL_DISABLED))
+-            || string_is_equal(entry.value, msg_hash_to_str(MENU_ENUM_LABEL_VALUE_OFF)))
++      bool found = false;
++      if (string_is_equal(entry.value, "..."))
++         found   = true;
++      else if (string_starts_with_size(entry.value, "(", STRLEN_CONST("("))
++            && string_ends_with(entry.value, ")"))
+       {
+-         if (xmb->textures.list[XMB_TEXTURE_SWITCH_OFF])
+-            texture_switch  = xmb->textures.list[XMB_TEXTURE_SWITCH_OFF];
+-         else
+-            draw_text_value = true;
+-      }
+-      else if (string_is_equal(entry.value, msg_hash_to_str(MENU_ENUM_LABEL_ENABLED))
+-            || string_is_equal(entry.value, msg_hash_to_str(MENU_ENUM_LABEL_VALUE_ON)))
+-      {
+-         if (xmb->textures.list[XMB_TEXTURE_SWITCH_ON])
+-            texture_switch  = xmb->textures.list[XMB_TEXTURE_SWITCH_ON];
+-         else
+-            draw_text_value = true;
++         if (
++                  string_is_equal(entry.value, "(PRESET)")
++               || string_is_equal(entry.value, "(SHADER)")
++               || string_is_equal(entry.value, "(COMP)")
++               || string_is_equal(entry.value, "(CORE)")
++               || string_is_equal(entry.value, "(MOVIE)")
++               || string_is_equal(entry.value, "(MUSIC)")
++               || string_is_equal(entry.value, "(DIR)")
++               || string_is_equal(entry.value, "(RDB)")
++               || string_is_equal(entry.value, "(CURSOR)")
++               || string_is_equal(entry.value, "(CFILE)")
++               || string_is_equal(entry.value, "(FILE)")
++               || string_is_equal(entry.value, "(IMAGE)")
++            )
++            found = true;
+       }
+-      else
+-         draw_text_value = true;
+-   }
+-   else
+-   {
+-      if (!string_is_empty(entry.value))
+-      {
+-         bool found = false;
+-         if (string_is_equal(entry.value, "..."))
+-            found   = true;
+-         else if (string_starts_with_size(entry.value, "(", STRLEN_CONST("("))
+-               && string_ends_with(entry.value, ")"))
+-         {
+-            if (
+-                     string_is_equal(entry.value, "(PRESET)")
+-                  || string_is_equal(entry.value, "(SHADER)")
+-                  || string_is_equal(entry.value, "(COMP)")
+-                  || string_is_equal(entry.value, "(CORE)")
+-                  || string_is_equal(entry.value, "(MOVIE)")
+-                  || string_is_equal(entry.value, "(MUSIC)")
+-                  || string_is_equal(entry.value, "(DIR)")
+-                  || string_is_equal(entry.value, "(RDB)")
+-                  || string_is_equal(entry.value, "(CURSOR)")
+-                  || string_is_equal(entry.value, "(CFILE)")
+-                  || string_is_equal(entry.value, "(FILE)")
+-                  || string_is_equal(entry.value, "(IMAGE)")
+-               )
+-               found = true;
+-         }
+ 
+-         if (!found)
+-            draw_text_value = true;
+-      }
+-      else
++      if (!found)
+          draw_text_value = true;
+    }
++   else
++      draw_text_value = true;
+ 
+-   if (!texture_switch)
+    {
+       bool show_right_thumbnail         =
+                (gfx_thumbnail_is_enabled(menu_st->thumbnail_path_data, GFX_THUMBNAIL_RIGHT)
+@@ -5718,39 +5772,6 @@ static int xmb_draw_item(
+             &mymat_tmp);
+    }
+ 
+-   if (texture_switch != 0 && color[3] != 0 && !xmb->assets_missing)
+-   {
+-      if (list != &xmb->selection_buf_old)
+-      {
+-         if (texture_switch == xmb->textures.list[XMB_TEXTURE_SWITCH_OFF])
+-            gfx_display_set_alpha(color, MIN(node->alpha / 2, xmb->alpha));
+-         else
+-            gfx_display_set_alpha(color, MIN(node->alpha, xmb->alpha));
+-      }
+-      xmb_draw_icon(
+-            userdata,
+-            p_disp,
+-            dispctx,
+-            video_width,
+-            video_height,
+-            shadows_enable,
+-            xmb->icon_size,
+-            xmb->icon_size,
+-            texture_switch,
+-            node->x
+-               + xmb->margins_screen_left
+-               + xmb->icon_spacing_horizontal
+-               + xmb->icon_size / 2.0
+-               + xmb->margins_setting_left,
+-            xmb->margins_screen_top + node->y + xmb->icon_size / 2.0,
+-            width, height,
+-            node->alpha,
+-            0,
+-            1,
+-            &color[0],
+-            xmb->shadow_offset,
+-            mymat);
+-   }
+ 
+    return 0;
+ }
+@@ -5784,6 +5805,13 @@ static void xmb_draw_items(
+    end                   = list->size;
+    i                     = menu_st->entries.begin;
+ 
++   if (list != &xmb->selection_buf_old && xmb_is_choice_list(list))
++   {
++      xmb_draw_choice_panel(xmb, p_disp, userdata, settings, list, current,
++            shadows_enable, video_width, video_height, width, height);
++      return;
++   }
++
+    if (list == &xmb->selection_buf_old)
+    {
+       /* Draw only current item for "previous" icon */

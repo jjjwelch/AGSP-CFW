@@ -1,7 +1,7 @@
 From 24be6f76912ea161212f0d5265f27de9a226cf57 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 19:22:07 -0500
-Subject: [PATCH 08/10] Main menu, quick menu, playlist actions, drop-down
+Subject: [PATCH 08/11] Main menu, quick menu, playlist actions, drop-down
  lists, run sound, start tab
 
 ---
